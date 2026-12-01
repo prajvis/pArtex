@@ -39,10 +39,15 @@ if [ -z "${ARTEX_PROXY_AUTH:-}" ]; then
     export ARTEX_PROXY_AUTH
 fi
 
+# MCP-only by default (partex: Prajvis is the brain). Set ARTEX_WEB=1 to also serve
+# the web UI (needs its own per-tenant ingress + password; see dev-tracker D11).
+WEB_FLAG=""
+[ "${ARTEX_WEB:-0}" = "1" ] && WEB_FLAG="--web"
+
 exec /app/artex-cc serve \
     --listen :9400 \
     --pg "$PG_DSN" \
     --data /app/data \
     --proxy "${ARTEX_PROXY:-0.0.0.0:8788}" \
-    --web \
+    $WEB_FLAG \
     "$@"

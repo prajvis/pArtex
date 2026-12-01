@@ -577,9 +577,6 @@ func cmdServe(args []string) {
 	reg := tools.NewRegistry()
 	tools.RegisterAll(reg, s, engCfg.TaskID, engCfg.ExplorationID)
 
-	evStore := evidence.NewStore(*dataDir)
-	tools.RegisterEvidenceTools(reg, evStore, s, engCfg.TaskID)
-
 	// Read ARTEX_NOISE_PROFILE at startup, so an unknown name is reported now
 	// rather than on the first request to a target.
 	egress.Current()
@@ -612,6 +609,9 @@ func cmdServe(args []string) {
 		tools.RegisterTrafficTools(reg, t, s, engCfg.TaskID, engCfg.ExplorationID)
 		slog.Info("recording proxy started", "addr", t.Addr(), "ca_cert", t.CACertPath())
 	}
+
+	evStore := evidence.NewStore(*dataDir)
+	tools.RegisterEvidenceTools(reg, evStore, s, engCfg.TaskID, t)
 
 	// srv is assigned below; plugin handlers only read it once serving starts.
 	var srv *mcpserver.Server
