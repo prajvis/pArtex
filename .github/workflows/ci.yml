@@ -36,11 +36,33 @@ jobs:
           helm lint charts/partex
           helm template partex charts/partex --set postgres.password=ci --set gateway.adminToken=ci > /dev/null
 
-  build:
+  build-and-push:
     runs-on: ubuntu-latest
+    needs: [test, helm]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GATEWAY_IMAGE: ghcr.io/prajvis/partex-gateway
+      ARTEX_IMAGE: ghcr.io/prajvis/partex-artex
+      SRC_LABEL: org.opencontainers.image.source=https://github.com/prajvis/pArtex
     steps:
       - uses: actions/checkout@v4
-      - name: Build images (no push)
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build gateway image
+        run: docker build --label "$SRC_LABEL" -t "$GATEWAY_IMAGE:latest" -t "$GATEWAY_IMAGE:${{ github.sha }}" gateway
+      - name: Build artex image
+        run: docker build --label "$SRC_LABEL" -t "$ARTEX_IMAGE:latest" -t "$ARTEX_IMAGE:${{ github.sha }}" .
+      - name: Push images
+        if: github.event_name == 'push'
         run: |
-          docker build -t partex-artex:ci .
-          docker build -t partex-gateway:ci gateway
+          docker push "$GATEWAY_IMAGE:latest"
+          docker push "$GATEWAY_IMAGE:${{ github.sha }}"
+          docker push "$ARTEX_IMAGE:latest"
+          docker push "$ARTEX_IMAGE:${{ github.sha }}"

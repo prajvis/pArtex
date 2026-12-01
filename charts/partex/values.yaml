@@ -1,8 +1,8 @@
 namespaces:
   tenants: partex-tenants
 images:
-  artex: partex-artex:dev     # hardened ARTEX-CC backend (User MCP)
-  gateway: partex-gateway:dev # gateway (User+Admin MCP, provisioner)
+  artex: ghcr.io/prajvis/partex-artex:latest     # hardened ARTEX-CC backend (User MCP)
+  gateway: ghcr.io/prajvis/partex-gateway:latest # gateway (User+Admin MCP, provisioner)
   postgres: postgres:17-alpine
   pullPolicy: IfNotPresent
 postgres:
