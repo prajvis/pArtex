@@ -1,0 +1,26 @@
+{{- if .Values.gateway.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: partex-gateway-user
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-gateway }
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.gateway.ingress.clusterIssuer | quote }}
+spec:
+  ingressClassName: {{ .Values.gateway.ingress.className }}
+  rules:
+    - host: {{ required "gateway.ingress.host required when ingress enabled" .Values.gateway.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: partex-gateway-user
+                port:
+                  number: {{ .Values.gateway.userService.port }}
+  tls:
+    - hosts: [ {{ .Values.gateway.ingress.host | quote }} ]
+      secretName: partex-gateway-user-tls
+{{- end }}

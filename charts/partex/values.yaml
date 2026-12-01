@@ -1,0 +1,26 @@
+namespaces:
+  tenants: partex-tenants
+images:
+  artex: partex-artex:dev     # hardened ARTEX-CC backend (User MCP)
+  gateway: partex-gateway:dev # gateway (User+Admin MCP, provisioner)
+  postgres: postgres:17-alpine
+  pullPolicy: IfNotPresent
+postgres:
+  storageClass: longhorn
+  storageSize: 5Gi
+  password: ""            # required: set via --set postgres.password=...
+tenant:
+  storageClass: longhorn
+  port: 9400
+gateway:
+  adminToken: ""         # required: control-plane admin MCP token
+  userURL: ""            # external URL agents use for the User MCP (set in P4)
+  idleMinutes: 180       # scale-to-zero after 3h idle
+  userService:
+    type: ClusterIP
+    port: 9400
+  ingress:
+    enabled: false
+    className: traefik
+    clusterIssuer: cloudflare-prod
+    host: ""

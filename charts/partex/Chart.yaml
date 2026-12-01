@@ -1,0 +1,6 @@
+apiVersion: v2
+name: partex
+description: Hardened multi-tenant ARTEX-CC (User MCP + Admin MCP) with one shared Postgres.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
