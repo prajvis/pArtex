@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: partex-postgres
+  namespace: {{ .Release.Namespace }}
+stringData:
+  POSTGRES_USER: partex
+  POSTGRES_PASSWORD: {{ required "postgres.password is required" .Values.postgres.password | quote }}
+  POSTGRES_DB: partex_control
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: partex-postgres
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-postgres }
+spec:
+  selector: { app: partex-postgres }
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: partex-postgres
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-postgres }
+spec:
+  serviceName: partex-postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: partex-postgres }
+  template:
+    metadata:
+      labels: { app: partex-postgres }
+    spec:
+      securityContext:
+        fsGroup: 70
+      containers:
+        - name: postgres
+          image: {{ .Values.images.postgres }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          envFrom:
+            - secretRef: { name: partex-postgres }
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec: { command: [sh, -c, "pg_isready -U partex"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.postgres.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storageSize }}

@@ -1,14 +1,12 @@
 ---
-name: Feature Request
-about: Suggest a new feature or improvement
+name: Feature request
+about: Suggest an idea for partex
+title: ''
 labels: enhancement
 ---
 
-## Summary
-<!-- One sentence describing what you want -->
+**Problem**
 
-## Use case
-<!-- Why do you need this? What problem does it solve? -->
+**Proposed solution**
 
-## Proposed solution
-<!-- How should it work? -->
+**Alternatives considered**

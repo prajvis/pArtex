@@ -1,22 +1,14 @@
 ---
-name: Bug Report
-about: Report a bug in ARTEX
+name: Bug report
+about: Report a problem with partex
+title: ''
 labels: bug
 ---
 
-## Description
-<!-- What happened? -->
+**What happened**
 
-## Steps to reproduce
-1. 
-2. 
-3. 
+**Expected**
 
-## Expected behavior
-<!-- What should have happened? -->
+**Steps to reproduce**
 
-## Environment
-- artex-cc version:
-- Go version:
-- OS:
-- MCP client (Claude Code, Cline, etc.):
+**Environment** (version, deploy method, k8s/Helm)

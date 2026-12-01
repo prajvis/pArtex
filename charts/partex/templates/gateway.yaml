@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: partex-gateway
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-gateway }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: partex-gateway }
+  template:
+    metadata:
+      labels: { app: partex-gateway }
+    spec:
+      serviceAccountName: partex-gateway
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gateway
+          image: {{ .Values.images.gateway }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - secretRef: { name: partex-gateway }
+          env:
+            - name: PARTEX_K8S
+              value: "1"
+            - name: PARTEX_ARTEX_IMAGE
+              value: {{ .Values.images.artex | quote }}
+            - name: PARTEX_USER_URL
+              value: {{ .Values.gateway.userURL | quote }}
+            - name: PARTEX_TENANT_NS
+              value: {{ .Values.namespaces.tenants | quote }}
+            - name: PARTEX_TENANT_PORT
+              value: {{ .Values.tenant.port | quote }}
+            - name: PARTEX_STORAGE_CLASS
+              value: {{ .Values.tenant.storageClass | quote }}
+            - name: PARTEX_PG_NS
+              value: {{ .Release.Namespace | quote }}
+            - name: PARTEX_PG_SELECTOR
+              value: "app=partex-postgres"
+            - name: PARTEX_PG_PORT
+              value: "5432"
+            - name: PARTEX_GATEWAY_NS
+              value: {{ .Release.Namespace | quote }}
+            - name: PARTEX_GATEWAY_SELECTOR
+              value: "app=partex-gateway"
+            - name: PARTEX_DNS_NS
+              value: kube-system
+            - name: PARTEX_DNS_SELECTOR
+              value: "k8s-app=kube-dns"
+            - name: PARTEX_IDLE_MINUTES
+              value: {{ .Values.gateway.idleMinutes | quote }}
+            - name: PARTEX_USER_ADDR
+              value: ":9400"
+            - name: PARTEX_ADMIN_ADDR
+              value: ":9500"
+          ports:
+            - { name: user, containerPort: 9400 }
+            - { name: admin, containerPort: 9500 }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: partex-gateway-user
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-gateway }
+spec:
+  type: {{ .Values.gateway.userService.type }}
+  selector: { app: partex-gateway }
+  ports:
+    - name: user
+      port: {{ .Values.gateway.userService.port }}
+      targetPort: 9400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: partex-gateway-admin
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-gateway }
+spec:
+  type: ClusterIP
+  selector: { app: partex-gateway }
+  ports:
+    - name: admin
+      port: 9500
+      targetPort: 9500
