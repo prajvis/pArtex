@@ -7,20 +7,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/evidence"
+	"github.com/SREsAreHumanToo/ARTEX-CC/internal/sandbox"
+	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
 
 // RegisterEvidenceTools registers evidence management tools.
-func RegisterEvidenceTools(reg *Registry, evidenceStore *evidence.Store, store Store, taskID int64) {
+func RegisterEvidenceTools(reg *Registry, evidenceStore *evidence.Store, store Store, taskID int64, tr *traffic.Traffic) {
 	reg.Register(makeSaveEvidence(evidenceStore, store, taskID))
 	reg.Register(makeListEvidence(evidenceStore, taskID))
 	reg.Register(makeGetEvidence(evidenceStore))
-	reg.Register(makeCaptureCommandOutput(evidenceStore, store, taskID))
+	reg.Register(makeCaptureCommandOutput(evidenceStore, store, taskID, tr))
+	reg.Register(makeRunCommand(store, taskID, tr))
 }
 
 func makeSaveEvidence(es *evidence.Store, store Store, taskID int64) Tool {
@@ -197,7 +199,7 @@ const (
 	commandTimeout       = 30 * time.Second
 )
 
-func makeCaptureCommandOutput(es *evidence.Store, store Store, taskID int64) Tool {
+func makeCaptureCommandOutput(es *evidence.Store, store Store, taskID int64, tr *traffic.Traffic) Tool {
 	return Tool{
 		Name:     "capture_command_output",
 		Category: CategoryEvidence,
@@ -245,21 +247,12 @@ func makeCaptureCommandOutput(es *evidence.Store, store Store, taskID int64) Too
 				}
 			}
 
-			cmdCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-			defer cancel()
-
-			cmd := exec.CommandContext(cmdCtx, "sh", "-c", a.Command)
-			output, execErr := cmd.CombinedOutput()
-
-			exitCode := 0
-			if execErr != nil {
-				if exitErr, ok := execErr.(*exec.ExitError); ok {
-					exitCode = exitErr.ExitCode()
-				} else if cmdCtx.Err() != nil {
-					return errResult("command timed out after 30s"), nil
-				} else {
-					return errResult("exec: " + execErr.Error()), nil
-				}
+			env := proxyEnvFor(tr)
+			res := sandbox.RunCommand(ctx, a.Command, "", env, 0)
+			output := []byte(res.Output + res.Note())
+			exitCode := res.ExitCode
+			if res.Err != nil && res.ExitCode < 0 && !res.TimedOut && !res.MemoryKilled {
+				return errResult("exec: " + res.Err.Error()), nil
 			}
 
 			desc := a.Description
@@ -313,9 +306,16 @@ func extractTargets(command string) []string {
 		}
 	}
 
-	for _, m := range domainRe.FindAllString(command, -1) {
-		m = strings.ToLower(m)
+	for _, loc := range domainRe.FindAllStringIndex(command, -1) {
+		start := loc[0]
+		m := strings.ToLower(command[loc[0]:loc[1]])
 		if m == "github.com" || m == "golang.org" {
+			continue
+		}
+		// Skip file-path components (e.g. runtime_harvest.js, cfg.json). A path
+		// segment is preceded by a single /; a URL host by // (scheme) and a
+		// bare host by a non-slash. Keeps real hosts like args.sh, drops filenames.
+		if start > 0 && command[start-1] == 0x2f && (start < 2 || command[start-2] != 0x2f) {
 			continue
 		}
 		if !seen[m] {
@@ -338,4 +338,70 @@ func sanitizeForFilename(s string) string {
 		s = s[:50]
 	}
 	return s
+}
+
+// makeRunCommand is a general hardened command runner for recon/testing. Unlike
+// capture_command_output it does not require a finding: it runs an in-scope
+// command inside the resource-limited sandbox with traffic routed through the
+// engagement recording proxy, and returns stdout+stderr and the exit code.
+func makeRunCommand(store Store, taskID int64, tr *traffic.Traffic) Tool {
+	return Tool{
+		Name:     "run_command",
+		Category: CategoryEvidence,
+		Description: "Run a shell command for recon/testing and return its combined stdout+stderr and exit code. " +
+			"The command may only target in-scope hosts. Runs inside a resource-limited sandbox (memory/pids/timeout) " +
+			"with HTTP(S) traffic routed through the engagement recording proxy so it is captured. Does not attach to a " +
+			"finding; use capture_command_output to save output as evidence against a finding.",
+		Schema: obj(map[string]any{
+			"command":    str("shell command to execute"),
+			"timeout_ms": intp("optional per-command timeout in milliseconds (bounded by the operator maximum)"),
+		}, "command"),
+		Run: func(ctx context.Context, in json.RawMessage) (Result, error) {
+			var a struct {
+				Command   string `json:"command"`
+				TimeoutMS int    `json:"timeout_ms"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return errResult("invalid input: " + err.Error()), nil
+			}
+			if strings.TrimSpace(a.Command) == "" {
+				return errResult("command is required"), nil
+			}
+			if store != nil {
+				for _, target := range extractTargets(a.Command) {
+					inScope, reason, _, err := store.IsInScope(ctx, taskID, target)
+					if err != nil {
+						return errResult(fmt.Sprintf("scope check for %q: %s", target, err.Error())), nil
+					}
+					if !inScope {
+						return errResult(fmt.Sprintf("command targets out-of-scope host %q: %s", target, reason)), nil
+					}
+				}
+			}
+			res := sandbox.RunCommand(ctx, a.Command, "", proxyEnvFor(tr), a.TimeoutMS)
+			if res.Err != nil && res.ExitCode < 0 && !res.TimedOut && !res.MemoryKilled {
+				return errResult("exec: " + res.Err.Error()), nil
+			}
+			out := res.Output
+			if strings.TrimSpace(out) == "" {
+				out = "(command produced no output)"
+			}
+			return jsonResult(map[string]any{
+				"exit_code":     res.ExitCode,
+				"output":        out + res.Note(),
+				"timed_out":     res.TimedOut,
+				"memory_killed": res.MemoryKilled,
+			})
+		},
+	}
+}
+
+// proxyEnvFor returns the sandbox env that routes a child through the engagement
+// recording proxy and pins its CA. nil traffic (proxy disabled) returns nil, so
+// the command still runs sandboxed, just without capture.
+func proxyEnvFor(tr *traffic.Traffic) []string {
+	if tr == nil {
+		return nil
+	}
+	return sandbox.ProxyEnv(tr.ProxyAddr(), tr.CACertPath())
 }
