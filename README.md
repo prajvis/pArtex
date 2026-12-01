@@ -1,3 +1,36 @@
+# partex
+
+**partex is a hardened, multi-tenant fork that combines two upstream projects:**
+
+- **[ARTEX-CC](https://github.com/SREsAreHumanToo/ARTEX-CC)** — the base. A headless,
+  Postgres-backed security-tooling MCP surface (~70 tools: exploration graph, scope,
+  findings, evidence, traffic). This is the chassis.
+- **[ARTEX](https://github.com/RuoJi6/ARTEX)** — the donor. Its `internal/toolguard`
+  cgroup/memory/timeout execution sandbox is vendored here (see
+  `internal/sandbox/PROVENANCE.md`) to replace ARTEX-CC’s naked `sh -c` executor.
+
+On top of those, partex adds a Prajvis-owned layer so the whole thing runs as an
+**authenticated, per-tenant, MCP-only platform on Kubernetes**, with an external agent
+(Prajvis) as the brain:
+
+- `gateway/` — the gateway: a **User MCP** (bearer → tenant routing) and an **Admin MCP**
+  (create/delete/list tenants), plus a Kubernetes provisioner (per-tenant DB role, pod,
+  Service, PVC, and egress NetworkPolicy) with wake-on-request and idle scale-to-zero.
+- `charts/partex/` — Helm chart: one shared Postgres, the gateway, RBAC, and a tenant
+  namespace with a baseline default-deny NetworkPolicy.
+- `plugins/partex/` — an operator skill + Claude Code / Codex wiring for driving
+  a tenant over MCP (authorization-first, scope-bound, phased methodology).
+- `.github/workflows/ci.yml` — test + image build (GitHub Actions).
+
+Everything runs **MCP-only** by default (the web UI is gated behind `ARTEX_WEB=1`).
+See **[MAINTAINING.md](MAINTAINING.md)** for how this fork is kept current with upstream.
+
+Licensing: both upstreams are AGPL-3.0; partex is AGPL-3.0.
+
+---
+
+_Below is the upstream ARTEX-CC README._
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
