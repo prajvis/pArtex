@@ -48,6 +48,11 @@ jobs:
       SRC_LABEL: org.opencontainers.image.source=https://github.com/prajvis/pArtex
     steps:
       - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/node_modules
+          sudo docker image prune -af || true
+          df -h /
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@v3
@@ -57,12 +62,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build gateway image
         run: docker build --label "$SRC_LABEL" -t "$GATEWAY_IMAGE:latest" -t "$GATEWAY_IMAGE:${{ github.sha }}" gateway
-      - name: Build artex image
-        run: docker build --label "$SRC_LABEL" -t "$ARTEX_IMAGE:latest" -t "$ARTEX_IMAGE:${{ github.sha }}" .
-      - name: Push images
+      - name: Push gateway image
         if: github.event_name == 'push'
         run: |
           docker push "$GATEWAY_IMAGE:latest"
           docker push "$GATEWAY_IMAGE:${{ github.sha }}"
+      - name: Build artex image
+        run: docker build --label "$SRC_LABEL" -t "$ARTEX_IMAGE:latest" -t "$ARTEX_IMAGE:${{ github.sha }}" .
+      - name: Push artex image
+        if: github.event_name == 'push'
+        run: |
           docker push "$ARTEX_IMAGE:latest"
           docker push "$ARTEX_IMAGE:${{ github.sha }}"
