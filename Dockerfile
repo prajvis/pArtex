@@ -90,6 +90,19 @@ RUN chmod +x /app/artex-cc /app/docker-entrypoint.sh \
 # Where the startup banner and web-info say to connect; compose overrides
 # these when it publishes other host ports. ARTEX_EXEC_ACCOUNTS gives each
 # chat conversation's executor uid a passwd entry, which ssh needs.
+# ---- partex: skill runtime (baked recon scripts + their deps) ----
+# The api-recon skill scripts run INSIDE this sandbox via run_command. They need
+# system chromium + puppeteer-core (browser runtime harvesting; the script reads
+# HTTP_PROXY and injects --proxy-server so traffic is captured by the recording
+# proxy) and python requests/bs4 + jq for static harvesting. Pre-installed so
+# nothing is fetched at runtime (tenant egress is locked to in-scope targets).
+RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont jq git py3-requests py3-beautifulsoup4 \
+    && ln -sf /usr/bin/chromium /usr/local/bin/chromium 2>/dev/null || true
+COPY sandbox/skills /opt/partex/skills
+RUN cd /opt/partex/skills/api-recon-scripts && npm install --omit=dev --no-audit --no-fund
+ENV CHROMIUM=/usr/bin/chromium \
+    PARTEX_SKILLS=/opt/partex/skills
+
 ENV ARTEX_PUBLIC_URL=http://localhost:9400 \
     ARTEX_PUBLIC_PROXY=localhost:8788 \
     ARTEX_EXEC_ACCOUNTS=1 \
