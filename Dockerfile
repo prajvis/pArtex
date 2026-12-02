@@ -96,8 +96,13 @@ RUN chmod +x /app/artex-cc /app/docker-entrypoint.sh \
 # HTTP_PROXY and injects --proxy-server so traffic is captured by the recording
 # proxy) and python requests/bs4 + jq for static harvesting. Pre-installed so
 # nothing is fetched at runtime (tenant egress is locked to in-scope targets).
-RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont jq git py3-requests py3-charset-normalizer py3-beautifulsoup4 \
-    && ln -sf /usr/bin/chromium /usr/local/bin/chromium 2>/dev/null || true
+# requests/bs4 come from pip, not apk: the pentest layer pip-installs requests and
+# charset-normalizer (via impacket/bloodhound), and apk's py3-requests would pull
+# py3-charset-normalizer over pip's copy, mixing two versions and breaking its import.
+RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont jq git python3 py3-pip \
+    && pip install --break-system-packages --no-cache-dir --root-user-action=ignore requests beautifulsoup4 \
+    && python3 -W error::Warning -c "import requests, bs4, charset_normalizer" \
+    && (ln -sf /usr/bin/chromium /usr/local/bin/chromium 2>/dev/null || true)
 COPY sandbox/skills /opt/partex/skills
 RUN cd /opt/partex/skills/api-recon-scripts && npm install --omit=dev --no-audit --no-fund
 ENV CHROMIUM=/usr/bin/chromium \
