@@ -96,7 +96,7 @@ RUN chmod +x /app/artex-cc /app/docker-entrypoint.sh \
 # HTTP_PROXY and injects --proxy-server so traffic is captured by the recording
 # proxy) and python requests/bs4 + jq for static harvesting. Pre-installed so
 # nothing is fetched at runtime (tenant egress is locked to in-scope targets).
-RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont jq git py3-requests py3-beautifulsoup4 \
+RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont jq git py3-requests py3-charset-normalizer py3-beautifulsoup4 \
     && ln -sf /usr/bin/chromium /usr/local/bin/chromium 2>/dev/null || true
 COPY sandbox/skills /opt/partex/skills
 RUN cd /opt/partex/skills/api-recon-scripts && npm install --omit=dev --no-audit --no-fund
