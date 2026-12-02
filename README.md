@@ -24,6 +24,7 @@ On top of those, partex adds a Prajvis-owned layer so the whole thing runs as an
 
 Everything runs **MCP-only** by default (the web UI is gated behind `ARTEX_WEB=1`).
 See **[MAINTAINING.md](MAINTAINING.md)** for how this fork is kept current with upstream.
+See **[docs/partex/OPERATIONS.md](docs/partex/OPERATIONS.md)** for the full operator guide (tenants, network isolation, upgrades, values, troubleshooting).
 
 Licensing: both upstreams are AGPL-3.0; partex is AGPL-3.0.
 
