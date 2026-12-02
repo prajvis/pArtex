@@ -74,3 +74,25 @@ jobs:
         run: |
           docker push "$ARTEX_IMAGE:latest"
           docker push "$ARTEX_IMAGE:${{ github.sha }}"
+
+  publish-chart:
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Package chart pinned to this build's images
+        run: |
+          VERSION="0.1.${{ github.run_number }}"
+          sed -i "s#partex-artex:latest#partex-artex:${{ github.sha }}#; s#partex-gateway:latest#partex-gateway:${{ github.sha }}#" charts/partex/values.yaml
+          grep -nE "partex-(artex|gateway):" charts/partex/values.yaml
+          helm package charts/partex --version "$VERSION" --app-version "${{ github.sha }}" -d dist
+          echo "CHART_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Push chart to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "dist/partex-${CHART_VERSION}.tgz" oci://ghcr.io/prajvis/charts

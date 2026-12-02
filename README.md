@@ -27,6 +27,21 @@ See **[MAINTAINING.md](MAINTAINING.md)** for how this fork is kept current with 
 
 Licensing: both upstreams are AGPL-3.0; partex is AGPL-3.0.
 
+### Install partex on Kubernetes
+
+```
+helm install partex oci://ghcr.io/prajvis/charts/partex \
+  --namespace partex --create-namespace \
+  --set postgres.password=<postgres-password> \
+  --set gateway.adminToken=<admin-mcp-token>
+```
+
+Each chart version (`0.1.<build>`) pins the gateway and artex images built from the same
+commit: `ghcr.io/prajvis/partex-gateway:<sha>` and `ghcr.io/prajvis/partex-artex:<sha>`.
+Pass `--version` to pick a release. Storage uses the cluster default StorageClass unless
+`postgres.storageClass` / `tenant.storageClass` are set. Expose the User MCP with
+`gateway.ingress.enabled=true` and `gateway.ingress.host=<host>`.
+
 ---
 
 _Below is the upstream ARTEX-CC README._

@@ -6,11 +6,11 @@ images:
   postgres: postgres:17-alpine
   pullPolicy: IfNotPresent
 postgres:
-  storageClass: longhorn
+  storageClass: ""        # empty = cluster default StorageClass
   storageSize: 5Gi
   password: ""            # required: set via --set postgres.password=...
 tenant:
-  storageClass: longhorn
+  storageClass: ""        # empty = cluster default StorageClass
   port: 9400
 gateway:
   adminToken: ""         # required: control-plane admin MCP token
