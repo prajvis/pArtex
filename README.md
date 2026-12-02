@@ -42,6 +42,11 @@ Pass `--version` to pick a release. Storage uses the cluster default StorageClas
 `postgres.storageClass` / `tenant.storageClass` are set. Expose the User MCP with
 `gateway.ingress.enabled=true` and `gateway.ingress.host=<host>`.
 
+To upgrade, run `helm upgrade` against a newer chart (omit `--version` to take the latest).
+The gateway rolls onto that build's images and, on start, moves every existing tenant
+backend onto the matching artex image, so tenants restart on the new build too. Tenants
+scaled to zero pick it up at their next wake.
+
 The **Admin MCP** (create/list/delete tenants) gets its own HTTPS host so a control plane
 outside the cluster can reach it. It is on by default and is created once a host is set:
 

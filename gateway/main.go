@@ -77,6 +77,17 @@ func main() {
 			os.Exit(1)
 		}
 		waker = prov
+		// A helm upgrade changes PARTEX_ARTEX_IMAGE and rolls the gateway; move existing
+		// tenant backends onto that image so they do not stay on the old one.
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if updated, err := prov.ReconcileImages(rctx); err != nil {
+			slog.Error("tenant image reconcile failed", "err", err)
+		} else if len(updated) > 0 {
+			slog.Info("tenant backends moved to current image", "image", provCfg.Image, "deployments", updated)
+		} else {
+			slog.Info("tenant backends already on current image", "image", provCfg.Image)
+		}
+		cancel()
 	}
 
 	adminCfg := AdminConfig{
