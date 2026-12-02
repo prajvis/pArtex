@@ -11,7 +11,7 @@ Almost all partex code lives in NEW paths upstream never touches, so they never 
 
 - gateway/ - the Prajvis gateway + provisioner
 - charts/ - the Helm chart
-- plugins/ - the operator plugin/skill
+- partex-plugin/ - the installable operator plugin (skills; self-hosted MCP, not bundled)
 - sandbox/skills/ - the recon scripts baked into the image
 - internal/sandbox/ - the vendored donor executor (self-contained)
 - docs/partex/, MAINTAINING.md, .github/

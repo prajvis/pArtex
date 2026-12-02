@@ -18,7 +18,7 @@ On top of those, partex adds a Prajvis-owned layer so the whole thing runs as an
   Service, PVC, and egress NetworkPolicy) with wake-on-request and idle scale-to-zero.
 - `charts/partex/` — Helm chart: one shared Postgres, the gateway, RBAC, and a tenant
   namespace with a baseline default-deny NetworkPolicy.
-- `plugins/partex/` — an operator skill + Claude Code / Codex wiring for driving
+- `partex-plugin/` — an installable operator plugin (skills + per-platform manifests) + Claude Code / Codex wiring for driving
   a tenant over MCP (authorization-first, scope-bound, phased methodology).
 - `.github/workflows/ci.yml` — test + image build (GitHub Actions).
 

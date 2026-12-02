@@ -1,0 +1,7 @@
+{
+  "name": "partex",
+  "version": "0.1.0",
+  "description": "Drive a self-hosted partex pentest tenant over MCP: authorization-first, scope-bound API reconnaissance and attack-surface methodology. The MCP is self-hosted (not bundled); see docs/self-hosted-mcp.md.",
+  "author": { "name": "Prajvis" },
+  "skills": "./skills/"
+}
