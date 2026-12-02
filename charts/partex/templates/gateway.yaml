@@ -11,6 +11,9 @@ spec:
   template:
     metadata:
       labels: { app: partex-gateway }
+      annotations:
+        # A new admin token (or any gateway secret change) rolls the pod on helm upgrade.
+        checksum/secret: {{ include (print $.Template.BasePath "/gateway-secret.yaml") . | sha256sum }}
     spec:
       serviceAccountName: partex-gateway
       securityContext:

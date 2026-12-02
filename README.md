@@ -42,6 +42,19 @@ Pass `--version` to pick a release. Storage uses the cluster default StorageClas
 `postgres.storageClass` / `tenant.storageClass` are set. Expose the User MCP with
 `gateway.ingress.enabled=true` and `gateway.ingress.host=<host>`.
 
+The **Admin MCP** (create/list/delete tenants) gets its own HTTPS host so a control plane
+outside the cluster can reach it. It is on by default and is created once a host is set:
+
+```
+--set gateway.adminIngress.host=<admin-host>          # https://<admin-host>/mcp
+--set gateway.adminIngress.allowCIDRs={203.0.113.10/32}  # optional source-IP allowlist
+```
+
+Callers send `Authorization: Bearer <gateway.adminToken>`. To rotate the token, run
+`helm upgrade` with a new `gateway.adminToken`; the gateway rolls automatically and only the
+new token is accepted. `allowCIDRs` uses a Traefik `ipAllowList` middleware (or the nginx
+`whitelist-source-range` annotation when `className` is not `traefik`).
+
 ---
 
 _Below is the upstream ARTEX-CC README._

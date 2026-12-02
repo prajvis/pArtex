@@ -1,0 +1,48 @@
+{{- $ai := .Values.gateway.adminIngress }}
+{{- if and $ai.enabled $ai.host }}
+{{- $traefik := eq $ai.className "traefik" }}
+{{- if and $ai.allowCIDRs $traefik }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: partex-admin-allowlist
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-gateway }
+spec:
+  ipAllowList:
+    sourceRange:
+{{ toYaml $ai.allowCIDRs | indent 6 }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: partex-gateway-admin
+  namespace: {{ .Release.Namespace }}
+  labels: { app: partex-gateway }
+  annotations:
+    cert-manager.io/cluster-issuer: {{ $ai.clusterIssuer | quote }}
+    {{- if $ai.allowCIDRs }}
+    {{- if $traefik }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-partex-admin-allowlist@kubernetescrd
+    {{- else }}
+    nginx.ingress.kubernetes.io/whitelist-source-range: {{ join "," $ai.allowCIDRs | quote }}
+    {{- end }}
+    {{- end }}
+spec:
+  ingressClassName: {{ $ai.className }}
+  rules:
+    - host: {{ $ai.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: partex-gateway-admin
+                port:
+                  number: 9500
+  tls:
+    - hosts: [ {{ $ai.host | quote }} ]
+      secretName: partex-gateway-admin-tls
+{{- end }}

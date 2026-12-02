@@ -13,7 +13,8 @@ tenant:
   storageClass: ""        # empty = cluster default StorageClass
   port: 9400
 gateway:
-  adminToken: ""         # required: control-plane admin MCP token
+  adminToken: ""         # required: admin MCP bearer. To rotate, change it and helm upgrade;
+                         # the gateway rolls automatically and only the new token works.
   userURL: ""            # external URL agents use for the User MCP (set in P4)
   idleMinutes: 180       # scale-to-zero after 3h idle
   userService:
@@ -24,3 +25,11 @@ gateway:
     className: traefik
     clusterIssuer: cloudflare-prod
     host: ""
+  # Admin MCP over HTTPS, for a Prajvis control plane outside this cluster.
+  # Enabled by default; rendered once host is set (no host = no catch-all route).
+  adminIngress:
+    enabled: true
+    className: traefik
+    clusterIssuer: cloudflare-prod
+    host: ""             # e.g. partex-admin.example.com
+    allowCIDRs: []       # optional source-IP allowlist, e.g. ["203.0.113.10/32"]; empty = token only
