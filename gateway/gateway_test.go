@@ -89,3 +89,29 @@ func TestBearerHashStable(t *testing.T) {
 		t.Fatal("hash collision")
 	}
 }
+
+func TestPublicExcepts(t *testing.T) {
+	cases := []struct {
+		cidr   string
+		ok     bool
+		except []string
+	}{
+		{"0.0.0.0/0", true, []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"}},
+		{"203.0.113.0/24", true, nil},                    // public: nothing to carve out
+		{"172.0.0.0/8", true, []string{"172.16.0.0/12"}}, // contains one internal block
+		{"10.1.2.0/24", false, nil},                      // wholly internal (RFC1918)
+		{"172.31.50.0/24", false, nil},                   // wholly internal (node subnet)
+		{"192.168.1.0/24", false, nil},                   // wholly internal
+		{"169.254.169.254/32", false, nil},               // cloud metadata
+		{"nonsense", false, nil},                         // unparseable: dropped, never opened
+	}
+	for _, c := range cases {
+		got, ok := publicExcepts(c.cidr)
+		if ok != c.ok {
+			t.Errorf("%s: ok=%v want %v", c.cidr, ok, c.ok)
+		}
+		if strings.Join(got, ",") != strings.Join(c.except, ",") {
+			t.Errorf("%s: except=%v want %v", c.cidr, got, c.except)
+		}
+	}
+}

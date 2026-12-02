@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/netip"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -180,12 +182,19 @@ func (p *Provisioner) networkPolicy(name, ns string, labels map[string]string, t
 		{To: []netv1.NetworkPolicyPeer{nsPodPeer(p.cfg.PG)}, Ports: []netv1.NetworkPolicyPort{{Protocol: &tcp, Port: port(p.cfg.PGPort)}}},
 	}
 	for _, cidr := range targetCIDRs {
-		// except carve-outs block link-local / cluster-internal ranges even if a
-		// target CIDR is broad, so a target can never open a path to node metadata
-		// or the pod/service network.
+		// A target is reachable only for its public portion. Private/internal
+		// space (RFC1918, link-local + cloud metadata, CGNAT, and the k3s pod and
+		// service networks) is carved out, and a target that is itself wholly
+		// internal is dropped entirely, so no target can open a path to the node,
+		// cluster services, or metadata. DNS and Postgres stay reachable through
+		// their own pod-selector egress rules above, not these IPBlocks.
+		except, ok := publicExcepts(cidr)
+		if !ok {
+			continue
+		}
 		egress = append(egress, netv1.NetworkPolicyEgressRule{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{
 			CIDR:   cidr,
-			Except: []string{"169.254.0.0/16", "10.42.0.0/16", "10.43.0.0/16"},
+			Except: except,
 		}}}})
 	}
 	ingress := []netv1.NetworkPolicyIngressRule{{
@@ -265,4 +274,49 @@ func apply(ctx context.Context, create func() error) error {
 		return nil
 	}
 	return err
+}
+
+// internalBlocks are the ranges a tenant backend must never reach directly:
+// RFC1918 private space, link-local (incl. cloud metadata at 169.254.169.254),
+// CGNAT, and — as subsets of 10.0.0.0/8 — the k3s pod (10.42/16) and service
+// (10.43/16) networks. kube-dns and Postgres remain reachable through their own
+// pod-selector egress rules, not these IPBlocks.
+var internalBlocks = func() []netip.Prefix {
+	raw := []string{
+		"10.0.0.0/8",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+		"169.254.0.0/16",
+		"100.64.0.0/10",
+	}
+	out := make([]netip.Prefix, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, netip.MustParsePrefix(r))
+	}
+	return out
+}()
+
+// publicExcepts returns the internal ranges to carve out of a target CIDR as
+// NetworkPolicy IPBlock.Except, and whether the target has any public portion at
+// all. Only internal ranges that fall inside the target are returned, because
+// Kubernetes requires every Except to be within the rule CIDR. A target that is
+// itself wholly internal (or unparseable) yields ok=false and gets no egress
+// rule, so private space is unreachable by default no matter what is requested.
+func publicExcepts(cidr string) (except []string, ok bool) {
+	p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+	if err != nil {
+		return nil, false
+	}
+	p = p.Masked()
+	for _, b := range internalBlocks {
+		switch {
+		case b.Bits() <= p.Bits() && b.Contains(p.Addr()):
+			// the whole target sits inside an internal block: nothing public
+			return nil, false
+		case p.Bits() <= b.Bits() && p.Contains(b.Addr()):
+			// the internal block sits inside the target: carve it out
+			except = append(except, b.String())
+		}
+	}
+	return except, true
 }
