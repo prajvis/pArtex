@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects missing or weak HSTS headers on HTTPS responses including short max-age, missing includeSubDomains, and absent Strict-Transport-Security",
+  "id": "hunt-hsts-bypass-detector",
+  "name": "HSTS Bypass Detector",
+  "version": "1.0.0"
+}

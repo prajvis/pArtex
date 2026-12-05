@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects cache poisoning attack surface: unkeyed headers reflected in responses, CDN cache indicators, Vary header issues, and public caching of authenticated responses",
+  "id": "hunt-cache-poisoning-surface",
+  "name": "Cache Poisoning Surface",
+  "version": "1.0.0"
+}

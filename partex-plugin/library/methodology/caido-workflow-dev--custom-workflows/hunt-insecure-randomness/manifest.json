@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects Math.random() usage in security-sensitive contexts within JavaScript responses",
+  "id": "hunt-insecure-randomness",
+  "name": "Insecure Randomness Indicator",
+  "version": "1.0.0"
+}

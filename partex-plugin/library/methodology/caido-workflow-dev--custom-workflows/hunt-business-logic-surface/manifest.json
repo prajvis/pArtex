@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects business logic flaws including client-supplied pricing, payment status manipulation, eligibility flag tampering, one-time action abuse, multi-step workflow bypass, and SPA state exposure",
+  "id": "hunt-business-logic-surface",
+  "name": "Business Logic Surface",
+  "version": "1.0.0"
+}

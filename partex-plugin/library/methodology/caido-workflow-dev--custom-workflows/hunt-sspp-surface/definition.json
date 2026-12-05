@@ -1,0 +1,185 @@
+{
+  "description": "Detects server-side parameter pollution surface: internal parameter disclosure in errors, parameter echo anomalies, and SSPP probe patterns in requests",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Server-Side Parameter Pollution Surface\n * ID: hunt-sspp-surface\n * Category: Request Manipulation (Derived)\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/server-side-parameter-pollution/\n * Community overlap: hpp-surface (HPP detects duplicate param names in single request; SSPP is server-to-internal-API forwarding — distinct attack class)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const responseCode = response.getCode();\n  const responseBody = response.getBody()?.toText() ?? '';\n  const query = request.getQuery() ?? '';\n\n  const findings = [];\n\n  // --- A) Internal parameter disclosure in error responses ---\n  if (responseCode === 400 || responseCode === 422) {\n    // Patterns that reveal internal API parameter names\n    const internalParamPatterns = [\n      /unknown\\s+param(?:eter)?[:\\s]+[\"']?(\\w+)[\"']?/i,\n      /invalid\\s+(?:value\\s+for|param(?:eter)?)[:\\s]+[\"']?(\\w+)[\"']?/i,\n      /unexpected\\s+param(?:eter)?[:\\s]+[\"']?(\\w+)[\"']?/i,\n      /(?:required\\s+field|missing\\s+required\\s+param(?:eter)?)[:\\s]+[\"']?(\\w+)[\"']?/i,\n      /\"(?:unknown|invalid|unexpected)\\s+param(?:eter)?\"\\s*:\\s*\"(\\w+)\"/i,\n    ];\n\n    // Collect submitted parameter names from the request\n    const submittedParams = new Set();\n    if (query) {\n      for (const pair of query.split('&')) {\n        const eqIdx = pair.indexOf('=');\n        const name = eqIdx >= 0 ? pair.substring(0, eqIdx) : pair;\n        if (name) submittedParams.add(name.toLowerCase());\n      }\n    }\n    const reqContentType = (lowerHeaders(request.getHeaders())['content-type']?.[0] ?? '').toLowerCase();\n    if (reqContentType.includes('application/x-www-form-urlencoded')) {\n      const bodyText = request.getBody()?.toText() ?? '';\n      for (const pair of bodyText.split('&')) {\n        const eqIdx = pair.indexOf('=');\n        const name = eqIdx >= 0 ? pair.substring(0, eqIdx) : pair;\n        if (name) submittedParams.add(name.toLowerCase());\n      }\n    }\n\n    // Check for generic internal API contract disclosure patterns (no specific param name needed)\n    const genericPatterns = [\n      /missing\\s+required\\s+param(?:eter)?/i,\n      /required\\s+field\\s+missing/i,\n      /invalid\\s+parameter/i,\n      /unexpected\\s+parameter/i,\n    ];\n\n    let leakedParams = [];\n    for (const pattern of internalParamPatterns) {\n      const match = responseBody.match(pattern);\n      if (match && match[1] && !submittedParams.has(match[1].toLowerCase())) {\n        leakedParams.push(match[1]);\n      }\n    }\n\n    let genericLeak = false;\n    for (const pattern of genericPatterns) {\n      if (pattern.test(responseBody)) {\n        genericLeak = true;\n        break;\n      }\n    }\n\n    if (leakedParams.length > 0) {\n      findings.push({\n        title: 'DETECT: SSPP Internal Parameter Disclosure',\n        detail: `Error response (${responseCode}) reveals internal API parameter name(s) not present in the original request: ${leakedParams.join(', ')}\\nThis suggests the server forwards requests to an internal API with a different parameter schema — a strong SSPP indicator`,\n        confidence: 'High',\n        slug: 'SSPPInternalParamDisclosure',\n      });\n    } else if (genericLeak) {\n      findings.push({\n        title: 'DETECT: SSPP Internal API Contract Leak',\n        detail: `Error response (${responseCode}) contains language revealing internal API parameter requirements (\"missing required parameter\", \"invalid parameter\", \"unexpected parameter\")\\nThis discloses the internal API contract and may indicate SSPP forwarding`,\n        confidence: 'Medium',\n        slug: 'SSPPInternalAPIContractLeak',\n      });\n    }\n  }\n\n  // --- B) Parameter echo anomalies (URL-encoded metacharacters reflected decoded) ---\n  // Look for cases where encoded query metacharacters appear decoded in the response\n  const encodedMetaPatterns = [\n    { encoded: '%26', decoded: '&', label: 'ampersand' },\n    { encoded: '%23', decoded: '#', label: 'hash' },\n    { encoded: '%3d', decoded: '=', label: 'equals' },\n    { encoded: '%3D', decoded: '=', label: 'equals' },\n  ];\n\n  if (query) {\n    for (const meta of encodedMetaPatterns) {\n      if (query.toLowerCase().includes(meta.encoded.toLowerCase())) {\n        // Check if the response body contains a value that looks like an unescaped fragment\n        // i.e. something like \"peter#foo\" when the query had \"peter%23foo\"\n        const encodedIdx = query.toLowerCase().indexOf(meta.encoded.toLowerCase());\n        // Get surrounding value context (up to 20 chars before the encoded sequence)\n        const valueBefore = query.substring(Math.max(0, encodedIdx - 20), encodedIdx).replace(/.*[=&]/, '');\n        if (valueBefore.length >= 2 && responseBody.includes(valueBefore + meta.decoded)) {\n          findings.push({\n            title: 'DETECT: SSPP Parameter Echo Anomaly',\n            detail: `Request parameter value contained URL-encoded metacharacter (${meta.encoded} = ${meta.label}), and the response body reflects an unescaped fragment: \"${valueBefore}${meta.decoded}...\"\\nThis suggests the backend forwarded the encoded value unescaped, confirming internal query string injection`,\n            confidence: 'High',\n            slug: 'SSPPParameterEchoAnomaly',\n          });\n          break;\n        }\n      }\n    }\n  }\n\n  // --- C) SSPP probe patterns in request ---\n  // Detect requests that appear to be probing for SSPP\n  const ssppProbeIndicators = [];\n\n  // URL-encoded query metacharacters in parameter values\n  if (query) {\n    if (/%26/i.test(query)) ssppProbeIndicators.push('URL-encoded & (%26) in query param value');\n    if (/%23/i.test(query)) ssppProbeIndicators.push('URL-encoded # (%23) in query param value');\n    if (/%3[dD]/.test(query)) ssppProbeIndicators.push('URL-encoded = (%3d) in query param value');\n  }\n\n  // Double-encoded metacharacters\n  if (query) {\n    if (/%2526/i.test(query)) ssppProbeIndicators.push('Double-encoded & (%2526) in query — SSPP probe');\n    if (/%2523/i.test(query)) ssppProbeIndicators.push('Double-encoded # (%2523) in query — SSPP probe');\n    if (/%253[dD]/.test(query)) ssppProbeIndicators.push('Double-encoded = (%253d) in query — SSPP probe');\n  }\n\n  // Path-based parameter pollution (encoded path traversal in param value)\n  if (query && /(?:\\.\\.%2[fF]|%2[fF]\\.\\.)/i.test(query)) {\n    ssppProbeIndicators.push('URL-encoded path traversal (../  or  /../) in query param — REST path pollution probe');\n  }\n\n  if (ssppProbeIndicators.length > 0) {\n    findings.push({\n      title: 'DETECT: SSPP Probe Patterns in Request',\n      detail: `Request contains URL-encoded query metacharacters in parameter values, consistent with SSPP probing:\\n- ${ssppProbeIndicators.join('\\n- ')}\\nIf the server forwards these to internal APIs without decoding/re-encoding, the backend query string can be manipulated`,\n      confidence: 'Medium',\n      slug: 'SSPPProbePatterns',\n    });\n  }\n\n  if (findings.length === 0) return;\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-sspp:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test by injecting %26 and %23 into parameter values and observe whether the backend processes additional parameters or fragments\\nSkill: ~/.claude/skills/server-side-parameter-pollution/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Server-Side Parameter Pollution Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "c3c3f14c-e084-499b-9a11-70f13029b8aa",
+  "kind": "passive",
+  "name": "Server-Side Parameter Pollution Surface"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects authentication tokens, API keys, session IDs, and OAuth codes in URL query parameters, redirect Location headers, and Referer header leakage",
+  "id": "hunt-auth-token-in-url",
+  "name": "Auth Token in URL Detector",
+  "version": "1.0.0"
+}

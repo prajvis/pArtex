@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects HTTP/2 and HTTP/3 protocol support indicators including Alt-Svc headers, connection coalescing risk factors, proxy layer signals, and QUIC support",
+  "id": "hunt-http2-connection-surface",
+  "name": "HTTP/2 Connection Surface",
+  "version": "1.0.0"
+}

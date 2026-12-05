@@ -1,0 +1,185 @@
+{
+  "description": "Detects headless browser exploitation surface including renderer signatures, local file read via PDF generation, HTML injection in rendered output, PDF/screenshot export endpoints, link preview features, and exposed debug ports",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Headless Browser Surface\n * ID: hunt-headless-browser-surface\n * Category: Server-Side Request\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/headless-browser-exploitation/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod().toUpperCase();\n  const port = request.getPort();\n  const query = (request.getQuery() ?? '').toLowerCase();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const status = response.getCode();\n  const pathLower = path.toLowerCase();\n\n  // Skip binary responses (except for path-based detection)\n  const isBinary = /^(image|audio|video|font)\\//i.test(respContentType);\n\n  const respBody = isBinary ? '' : (response.getBody()?.toText() ?? '');\n  const respBodyLower = respBody.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: Headless renderer signatures in response ---\n  if (!isBinary && respBody) {\n    const rendererSignatures = [\n      { name: 'wkhtmltopdf', re: /wkhtmltopdf/i },\n      { name: 'PhantomJS', re: /phantomjs/i },\n      { name: 'HeadlessChrome', re: /headlesschrome/i },\n      { name: 'PDFReactor', re: /pdfreact(o|e)r/i },\n      { name: 'Prince', re: /prince\\s*(xml|pdf)?/i },\n      { name: 'Puppeteer', re: /puppeteer/i },\n      { name: 'Playwright', re: /playwright/i },\n    ];\n    const matched = rendererSignatures.filter(s => s.re.test(respBody));\n    if (matched.length > 0) {\n      findings.push({\n        title: `DETECT: Headless Browser — Renderer Signature (${matched.map(m => m.name).join(', ')})`,\n        detail: `Renderer signatures found: ${matched.map(m => m.name).join(', ')}\\nServer uses a headless browser or PDF renderer — test for SSRF, local file read, and HTML injection`,\n        confidence: 'High',\n        slug: 'renderer-sig',\n      });\n    }\n  }\n\n  // --- Detection 2: Local file read via renderer ---\n  if (!isBinary && respBody) {\n    const fileLeakPatterns = [\n      { name: '/etc/passwd', re: /root:x:0:0/ },\n      { name: '/etc/passwd (daemon)', re: /daemon:x:/ },\n      { name: '/bin/bash reference', re: /\\/bin\\/bash/ },\n      { name: 'Private Key', re: /PRIVATE KEY/ },\n      { name: 'Certificate', re: /BEGIN CERTIFICATE/ },\n      { name: 'DB_PASSWORD', re: /DB_PASSWORD/ },\n      { name: 'AWS_SECRET', re: /AWS_SECRET/ },\n    ];\n    const matched = fileLeakPatterns.filter(p => p.re.test(respBody));\n    if (matched.length > 0) {\n      findings.push({\n        title: `DETECT: Headless Browser — Local File Read Indicators`,\n        detail: `Sensitive content found in response: ${matched.map(m => m.name).join(', ')}\\nResponse may contain data from local file reads via a headless renderer`,\n        confidence: 'High',\n        slug: 'local-file-read',\n      });\n    }\n  }\n\n  // --- Detection 3: HTML injection in rendered output ---\n  const renderPaths = /\\/(pdf|print|export|render|screenshot|generate|report|invoice|convert|thumbnail)(\\/|$|\\?)/i;\n  if (renderPaths.test(path)) {\n    const reqBodyText = (request.getBody()?.toText() ?? '');\n    const queryString = request.getQuery() ?? '';\n    const combined = reqBodyText + queryString;\n    const htmlTags = ['<iframe', '<img', '<link', '<script', '<svg', '<object'];\n    const injectedTags = htmlTags.filter(tag => combined.toLowerCase().includes(tag));\n    if (injectedTags.length > 0) {\n      findings.push({\n        title: `DETECT: Headless Browser — HTML Injection in Render Request`,\n        detail: `HTML tags in request parameters: ${injectedTags.join(', ')}\\nPath: ${path}\\nHTML injection into renderer endpoints can lead to SSRF, XSS, and local file exfiltration`,\n        confidence: 'High',\n        slug: 'html-injection',\n      });\n    }\n  }\n\n  // --- Detection 4: PDF/screenshot export endpoints ---\n  if (renderPaths.test(path) && (method === 'POST' || query)) {\n    findings.push({\n      title: 'DETECT: Headless Browser — PDF/Export Endpoint',\n      detail: `Path: ${path}\\nMethod: ${method}\\nEndpoint appears to generate PDF/screenshots — test for SSRF via injected URLs, local file read via file:// protocol, and HTML injection`,\n      confidence: 'Medium',\n      slug: 'export-endpoint',\n    });\n  }\n\n  // --- Detection 5: Link preview features ---\n  if (method === 'GET') {\n    const previewParams = ['url', 'link', 'preview', 'unfurl', 'fetch', 'embed', 'oembed', 'og_url'];\n    const queryParams = new URLSearchParams(query);\n    const matchedParams = previewParams.filter(p => queryParams.has(p));\n    if (matchedParams.length > 0) {\n      findings.push({\n        title: `DETECT: Headless Browser — Link Preview Parameters (${matchedParams.join(', ')})`,\n        detail: `Link preview parameters found: ${matchedParams.join(', ')}\\nLink preview features often use headless browsers to fetch and render external URLs — test for SSRF`,\n        confidence: 'Medium',\n        slug: 'link-preview',\n      });\n    }\n  }\n\n  // --- Detection 6: Exposed debug ports ---\n  if ((port === 9222 || port === 9229) && status >= 200 && status < 400) {\n    findings.push({\n      title: `DETECT: Headless Browser — Exposed Debug Port (${port})`,\n      detail: `Port: ${port}\\nStatus: ${status}\\nChrome DevTools Protocol or Node.js inspector debug port is exposed — allows remote code execution and full browser control`,\n      confidence: 'High',\n      slug: 'debug-port',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-headless-browser-surface:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Inject file:// URLs, HTML payloads, or out-of-band callbacks to confirm headless browser exploitation\\nSkill: ~/.claude/skills/headless-browser-exploitation/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Headless Browser Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(wkhtmltopdf|PhantomJS|HeadlessChrome|PDFReacter|Prince|Puppeteer|Playwright)\" OR req.path.regex:\"(?i)(pdf|print|export|screenshot|thumbnail|render|generate|report|invoice|convert)\" OR resp.raw.cont:\"application/pdf\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "8b21085b-03bb-471f-90c4-bdd654dd9161",
+  "kind": "passive",
+  "name": "Headless Browser Surface"
+}

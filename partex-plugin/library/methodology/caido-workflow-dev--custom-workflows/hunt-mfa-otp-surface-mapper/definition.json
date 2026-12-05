@@ -1,0 +1,185 @@
+{
+  "description": "Detects MFA/OTP endpoints, brute-force surface, leaked OTP values, missing rate limits, and platform-specific MFA flows",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: MFA / OTP Surface Mapper\n * ID: hunt-mfa-otp-surface-mapper\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/multi-factor-authentication-bypass/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n  const query = request.getQuery() ?? '';\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // --- Detection 1: MFA/OTP endpoint paths ---\n  const mfaPathRe = /\\/(otp|mfa|2fa|totp|verify|confirm|challenge|backup-code|two-factor|second-factor|one-time-password)(\\/|$|\\?)/i;\n  if (mfaPathRe.test(path)) {\n    let confidence = 'Medium';\n    if (code >= 200 && code < 300 && (method === 'POST' || method === 'PUT')) confidence = 'High';\n\n    findings.push({\n      slug: 'mfa-path',\n      title: 'DETECT: MFA/OTP Endpoint Path',\n      detail: `MFA/OTP endpoint detected: ${path}\\nStatus: ${code}\\nMethod: ${method}\\nConfidence: ${confidence}\\nTest for brute-force susceptibility, rate limiting, and bypass techniques`,\n    });\n  }\n\n  // --- Detection 2: OTP/MFA parameters in request body ---\n  if ((method === 'POST' || method === 'PUT') && reqBody.length > 0) {\n    const otpParamRe = /\\b(otp|code|pin|totp|mfa_code|mfaCode|verification_code|verificationCode|token|passcode|one_time_password|otpCode|otp_code|twoFactorCode|two_factor_code)=\\S/i;\n    const otpJsonRe = /\"(otp|code|pin|totp|mfa_code|mfaCode|verification_code|verificationCode|token|passcode|one_time_password|otpCode|otp_code|twoFactorCode|two_factor_code)\"\\s*:\\s*[\"0-9]/i;\n\n    if (otpParamRe.test(reqBody) || otpJsonRe.test(reqBody)) {\n      const paramMatch = reqBody.match(otpParamRe) || reqBody.match(otpJsonRe);\n      findings.push({\n        slug: 'otp-param',\n        title: 'DETECT: OTP/MFA Parameter in Request',\n        detail: `OTP/MFA parameter in request body: ${paramMatch ? paramMatch[0].substring(0, 60) : 'detected'}\\nPath: ${path}\\nMethod: ${method}\\nBrute-force surface: test if OTP values can be enumerated`,\n      });\n    }\n  }\n\n  // --- Detection 3: MFA-related JSON response flags ---\n  if (respContentType.includes('application/json') || respContentType.includes('text/json')) {\n    const mfaResponseRe = /\"(mfa_required|mfaRequired|two_factor_enabled|twoFactorEnabled|otp_required|otpRequired|mfa_enabled|mfaEnabled|challenge_required|challengeRequired|needs_verification|needsVerification)\"\\s*:\\s*(true|\"true\"|1)/i;\n    const match = respBody.match(mfaResponseRe);\n    if (match) {\n      findings.push({\n        slug: 'mfa-flag',\n        title: 'DETECT: MFA Required Flag in Response',\n        detail: `MFA flag in JSON response: ${match[0].substring(0, 80)}\\nPath: ${path}\\nThis confirms MFA is enforced — test for bypass by replaying without MFA step`,\n      });\n    }\n  }\n\n  // --- Detection 4: OTP value leaked in response ---\n  if (code >= 200 && code < 300) {\n    const otpLeakRe = /\"(otp|code|pin|verification_code|verificationCode|otpCode|otp_code)\"\\s*:\\s*\"(\\d{4,8})\"/i;\n    const match = respBody.match(otpLeakRe);\n    if (match) {\n      findings.push({\n        slug: 'otp-leak',\n        title: 'DETECT: OTP Value Leaked in Response',\n        detail: `OTP value disclosed in response: ${match[0].substring(0, 60)}\\nPath: ${path}\\nSeverity: High — OTP should never be returned in the response body`,\n      });\n    }\n  }\n\n  // --- Detection 5: Missing rate-limit headers on OTP endpoints ---\n  if (mfaPathRe.test(path) && method === 'POST' && code >= 200 && code < 500) {\n    const hasRateLimit = respHeaders['x-ratelimit-limit']?.[0] ||\n      respHeaders['x-ratelimit-remaining']?.[0] ||\n      respHeaders['x-rate-limit-limit']?.[0] ||\n      respHeaders['retry-after']?.[0] ||\n      respHeaders['ratelimit-limit']?.[0];\n\n    if (!hasRateLimit) {\n      findings.push({\n        slug: 'no-rate-limit',\n        title: 'DETECT: No Rate Limiting on MFA Endpoint',\n        detail: `MFA endpoint lacks rate-limit headers\\nPath: ${path}\\nStatus: ${code}\\nNo X-RateLimit-* or Retry-After headers detected\\nTest for OTP brute-force — 4-6 digit OTPs are feasible to enumerate`,\n      });\n    }\n  }\n\n  // --- Detection 6: SMS OTP phone parameters ---\n  if ((method === 'POST' || method === 'PUT') && reqBody.length > 0) {\n    const phoneParamRe = /\\b(phone_number|phoneNumber|phone|sms_number|smsNumber|mobile|cellphone)=/i;\n    const phoneJsonRe = /\"(phone_number|phoneNumber|phone|sms_number|smsNumber|mobile|cellphone)\"\\s*:\\s*\"/i;\n\n    if ((phoneParamRe.test(reqBody) || phoneJsonRe.test(reqBody)) && mfaPathRe.test(path)) {\n      findings.push({\n        slug: 'sms-otp',\n        title: 'DETECT: SMS OTP Phone Parameter',\n        detail: `Phone parameter on MFA endpoint suggests SMS-based OTP\\nPath: ${path}\\nTest for: SIM-swap susceptibility, phone number IDOR, SMS interception`,\n      });\n    }\n  }\n\n  // --- Detection 7: Pre-MFA session cookie ---\n  if (mfaPathRe.test(path) && code >= 200 && code < 300) {\n    const setCookie = respHeaders['set-cookie'] ?? [];\n    const sessionCookieRe = /\\b(session|sess|sid|token|jwt|auth)\\b/i;\n    for (const cookie of setCookie) {\n      if (sessionCookieRe.test(cookie)) {\n        findings.push({\n          slug: 'pre-mfa-session',\n          title: 'DETECT: Session Cookie Before MFA Completion',\n          detail: `Session cookie set on MFA endpoint: ${cookie.split(';')[0].substring(0, 60)}\\nPath: ${path}\\nTest if session is usable before MFA completion (pre-2FA session bypass)`,\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 8: Cognito/Okta MFA indicators ---\n  const fullUrl = `${host}${path}?${query}`;\n  if (/cognito-idp\\.\\S+\\.amazonaws\\.com/i.test(fullUrl) || /cognito-idp/i.test(reqBody)) {\n    const cognitoMfaRe = /SOFTWARE_TOKEN_MFA|SMS_MFA|MFA_SETUP|ChallengeName/i;\n    if (cognitoMfaRe.test(respBody) || cognitoMfaRe.test(reqBody)) {\n      findings.push({\n        slug: 'cognito-mfa',\n        title: 'DETECT: AWS Cognito MFA Flow',\n        detail: `AWS Cognito MFA challenge detected\\nPath: ${path}\\nTest for: MFA challenge bypass, session token reuse, SOFTWARE_TOKEN_MFA vs SMS_MFA downgrade`,\n      });\n    }\n  }\n\n  if (/\\.okta\\.com/i.test(host)) {\n    const oktaMfaRe = /\\/api\\/v1\\/(authn\\/factors|authn\\/verify|factors)/i;\n    if (oktaMfaRe.test(path)) {\n      findings.push({\n        slug: 'okta-mfa',\n        title: 'DETECT: Okta MFA Endpoint',\n        detail: `Okta MFA endpoint detected: ${path}\\nTest for: factor enrollment bypass, push notification fatigue, TOTP window tolerance`,\n      });\n    }\n  }\n\n  // --- Detection 9: OTP resend with user ID (IDOR surface) ---\n  if (/resend|re-send/i.test(path) && (method === 'POST' || method === 'PUT')) {\n    const userIdRe = /\\b(user_id|userId|uid|account_id|accountId)[\\s=:\"]+\\S/i;\n    if (userIdRe.test(reqBody) || userIdRe.test(query)) {\n      findings.push({\n        slug: 'otp-resend-idor',\n        title: 'DETECT: OTP Resend with User ID (IDOR)',\n        detail: `OTP resend endpoint accepts user identifier\\nPath: ${path}\\nTest for IDOR: change user_id to trigger OTP for another user's account`,\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-mfa-otp-surface-mapper:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nNext step: Test OTP brute-force, rate limiting, bypass techniques, and session management around MFA flows\\nSkill: ~/.claude/skills/multi-factor-authentication-bypass/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "MFA / OTP Surface Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(otp|mfa|2fa|totp|verify|confirm|challenge|backup-code|two-factor|second-factor|one-time-password)(/|$|\\\\?)\" OR req.raw.regex:\"(?i)(otp|mfa_code|totp_code|verification_code)=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "c7a2f1e3-84b9-4d6c-ae52-9f3b71d08e4a",
+  "kind": "passive",
+  "name": "MFA / OTP Surface Mapper"
+}

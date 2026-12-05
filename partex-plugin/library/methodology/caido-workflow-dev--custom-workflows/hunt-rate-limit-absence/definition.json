@@ -1,0 +1,185 @@
+{
+  "description": "Detects auth, password reset, and OTP endpoints lacking rate limiting headers or 429 responses",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Rate Limit Absence\n * ID: hunt-rate-limit-absence\n * Category: Access Control\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/broken-access-control/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod().toUpperCase();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  // Only POST requests\n  if (method !== 'POST') return;\n\n  // Match path against auth-sensitive patterns\n  const authPatterns = /\\/(login|signin|sign-in|authenticate|password|forgot|reset|otp|mfa|2fa|verify|confirm|register|signup|sign-up|send-otp|send-code|resend)(\\/|$|\\?)/i;\n  if (!authPatterns.test(path)) return;\n\n  // If 429 status, rate limiting exists — don't flag\n  if (code === 429) return;\n\n  // Check for rate limit headers\n  const rateLimitHeaders = [\n    'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset',\n    'x-rate-limit-limit', 'x-rate-limit-remaining', 'x-rate-limit-reset',\n    'ratelimit-limit', 'ratelimit-remaining', 'ratelimit-reset',\n    'retry-after'\n  ];\n  const presentHeaders = rateLimitHeaders.filter(h => respHeaders[h]?.[0]);\n\n  // If rate limit headers are present, rate limiting exists — don't flag\n  if (presentHeaders.length > 0) return;\n\n  // No rate limiting detected on an auth-sensitive endpoint\n  const dedupeKey = `detect:hunt-rate-limit-absence:${host}:${path}`;\n\n  await sdk.findings.create({\n    title: `DETECT: Rate Limit Absence (${path.substring(0, 60)})`,\n    description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: Medium\\nAuth-sensitive endpoint detected without rate limiting indicators\\nNo 429 status code returned\\nNo rate limit headers present (X-RateLimit-*, RateLimit-*, Retry-After)\\nNext step: Send 50-100 rapid requests to confirm absence of rate limiting and test for credential stuffing or brute-force viability\\nSkill: ~/.claude/skills/broken-access-control/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Rate Limiting Absence Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.method.eq:\"POST\" AND req.path.regex:\"(?i)/(login|signin|sign-in|authenticate|password|forgot|reset|otp|mfa|2fa|verify|confirm|register|signup|sign-up|send-otp|send-code|resend)(/|$|\\\\?)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "6e198db9-4308-48fb-ab05-98aec942078b",
+  "kind": "passive",
+  "name": "Rate Limiting Absence Detector"
+}

@@ -1,0 +1,16 @@
+{
+  "agent_slug": "ciso-brief-generator",
+  "intent_type": "report",
+  "action": "Emit a stakeholder-ready summary tied to the underlying evidence package.",
+  "rationale": "Representative output for the Ciso Brief Generator skill. Synthesize complex security data into concise, board-ready briefings that enable non-technical executives to make informed security investment and risk decisions. This payload is a contract-conformant baseline emitted by the sample generator; a live run would substitute real findings derived from the operator-supplied input package.",
+  "confidence": 0.78,
+  "severity": "medium",
+  "key_findings": [
+    "Representative finding for Ciso Brief Generator: baseline pass against documented decision tables in SKILL.md",
+    "Skill mandate observed: Synthesize complex security data into concise, board-ready briefings that enable non-technical executives to make informed security investment and risk decisions"
+  ],
+  "evidence_references": [],
+  "next_agents": [],
+  "human_approval_required": false,
+  "timestamp_utc": "2026-06-22T12:00:00Z"
+}

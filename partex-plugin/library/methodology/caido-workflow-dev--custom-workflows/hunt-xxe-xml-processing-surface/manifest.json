@@ -1,0 +1,8 @@
+{
+  "author": { "name": "OpenHunt" },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects XML input surfaces, SOAP/WSDL endpoints, SAML flows, and XML parser errors indicating XXE attack surface",
+  "id": "hunt-xxe-xml-processing-surface",
+  "name": "XXE / XML Processing Surface",
+  "version": "1.0.0"
+}

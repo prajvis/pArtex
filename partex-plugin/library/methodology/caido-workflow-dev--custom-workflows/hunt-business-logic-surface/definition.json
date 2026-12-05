@@ -1,0 +1,185 @@
+{
+  "description": "Detects business logic flaws including client-supplied pricing, payment status manipulation, eligibility flag tampering, one-time action abuse, multi-step workflow bypass, and SPA state exposure",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Business Logic Surface\n * ID: hunt-business-logic-surface\n * Category: Access Control\n * Colour: #f59e0b\n * Dedup: per-host-method-path\n * Skill refs: ~/.claude/skills/business-logic-errors/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (\n    contentType.includes('image/') ||\n    contentType.includes('font/') ||\n    contentType.includes('audio/') ||\n    contentType.includes('video/') ||\n    contentType.includes('application/octet-stream') ||\n    contentType.includes('application/zip') ||\n    contentType.includes('application/pdf')\n  ) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const reqBody = request.getBody()?.toText() ?? '';\n  const pathLower = path.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: Client-supplied price/amount fields in POST/PUT/PATCH ---\n  if (['POST', 'PUT', 'PATCH'].includes(method) && reqBody.length > 0) {\n    const priceFields = [\n      'price', 'amount', 'total', 'cost', 'subtotal', 'unit_price',\n      'unitPrice', 'shipping', 'discount_amount', 'discountAmount',\n      'tax', 'fee', 'charge', 'rate'\n    ];\n    const foundPriceFields = [];\n    for (const field of priceFields) {\n      const regex = new RegExp(`\"${field}\"\\\\s*:\\\\s*[\\\\d\"\\\\.]`, 'i');\n      if (regex.test(reqBody)) {\n        foundPriceFields.push(field);\n      }\n    }\n    if (foundPriceFields.length > 0) {\n      findings.push({\n        title: `DETECT: Client-Supplied Price/Amount Fields (${method})`,\n        detail: `Fields in request body: ${foundPriceFields.join(', ')}\\nMethod: ${method}\\nClient-controlled monetary values may allow price manipulation — test by setting price to 0, negative, or 0.01`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 2: Payment status keywords in JSON responses ---\n  if (contentType.includes('json') && respBody.length > 0) {\n    const paymentStatusKeys = [\n      'resultCode', 'paymentStatus', 'payment_status', 'transaction_status',\n      'order_status', 'Authorised', 'Refused', 'payment_result', 'txn_status'\n    ];\n    const foundPaymentKeys = [];\n    for (const key of paymentStatusKeys) {\n      if (respBody.includes(`\"${key}\"`)) {\n        foundPaymentKeys.push(key);\n      }\n    }\n    if (foundPaymentKeys.length > 0) {\n      findings.push({\n        title: 'DETECT: Payment Status Fields in Response',\n        detail: `Payment status fields: ${foundPaymentKeys.join(', ')}\\nExposed payment status indicators may allow client-side payment verification bypass — test by intercepting and modifying status values`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 3: Boolean eligibility/verification flags in JSON responses ---\n  if (contentType.includes('json') && respBody.length > 0) {\n    const boolFlags = [\n      'isEligible', 'is_eligible', 'verified', 'isVerified',\n      'approved', 'isApproved', 'allowed', 'isAllowed',\n      'eligible', 'is_verified', 'is_approved', 'is_allowed'\n    ];\n    const foundFlags = [];\n    for (const flag of boolFlags) {\n      const regex = new RegExp(`\"${flag}\"\\\\s*:\\\\s*(true|false|\"true\"|\"false\")`, 'i');\n      if (regex.test(respBody)) {\n        foundFlags.push(flag);\n      }\n    }\n    if (foundFlags.length > 0) {\n      findings.push({\n        title: 'DETECT: Boolean Eligibility/Verification Flags',\n        detail: `Flags in response: ${foundFlags.join(', ')}\\nClient-visible boolean gates may be enforced only client-side — test by modifying response values or skipping the eligibility check endpoint entirely`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 4: Subscription/plan/tier/premium flags in JSON responses ---\n  if (contentType.includes('json') && respBody.length > 0) {\n    const subFlags = [\n      'is_premium', 'isPremium', 'subscription', 'plan', 'tier',\n      'is_paid', 'isPaid', 'feature_flags', 'featureFlags',\n      'entitlements', 'subscription_tier', 'subscriptionTier',\n      'account_type', 'accountType', 'plan_id', 'planId'\n    ];\n    const foundSubFlags = [];\n    for (const flag of subFlags) {\n      if (respBody.includes(`\"${flag}\"`)) {\n        foundSubFlags.push(flag);\n      }\n    }\n    if (foundSubFlags.length >= 1) {\n      // Only flag if we see tier/premium type fields (not just generic \"plan\" in any context)\n      const highValueFlags = foundSubFlags.filter(f =>\n        /premium|tier|entitlement|feature_flag|is_paid|subscription/i.test(f)\n      );\n      if (highValueFlags.length > 0) {\n        findings.push({\n          title: 'DETECT: Subscription/Tier Flags in Response',\n          detail: `Flags in response: ${foundSubFlags.join(', ')}\\nSubscription tier data exposed in response — test if modifying these values or sending requests as a free-tier user grants premium features`,\n          confidence: 'Medium',\n        });\n      }\n    }\n  }\n\n  // --- Detection 5: One-time action endpoint paths ---\n  const oneTimePatterns = [\n    '/coupon', '/discount', '/promo', '/referral', '/redeem',\n    '/voucher', '/reward', '/bonus', '/invite', '/claim', '/activate',\n    '/gift', '/trial', '/signup-bonus'\n  ];\n  const matchedOneTime = oneTimePatterns.filter(p => pathLower.includes(p));\n  if (matchedOneTime.length > 0 && ['POST', 'PUT', 'PATCH'].includes(method)) {\n    findings.push({\n      title: `DETECT: One-Time Action Endpoint (${method})`,\n      detail: `Path: ${path}\\nMatched patterns: ${matchedOneTime.join(', ')}\\nOne-time actions (coupons, referrals, rewards) are prime targets for replay attacks — test by repeating the request multiple times`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 6: Multi-step workflow parameters in request ---\n  if (reqBody.length > 0) {\n    const stepParams = [\n      'step', 'stage', 'phase', 'wizard', 'current_step',\n      'currentStep', 'flow_state', 'flowState', 'checkout_step',\n      'checkoutStep', 'workflow_step', 'workflowStep'\n    ];\n    const foundStepParams = [];\n    for (const param of stepParams) {\n      const regex = new RegExp(`\"${param}\"\\\\s*:`, 'i');\n      if (regex.test(reqBody)) {\n        foundStepParams.push(param);\n      }\n    }\n    if (foundStepParams.length > 0) {\n      findings.push({\n        title: 'DETECT: Multi-Step Workflow Parameters',\n        detail: `Step parameters in request: ${foundStepParams.join(', ')}\\nClient-controlled workflow step indicators may allow step skipping — test by jumping directly to the final step or submitting out-of-order`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 7: Payment/checkout endpoint paths ---\n  const paymentPatterns = [\n    '/checkout', '/payment', '/billing', '/purchase',\n    '/order', '/cart', '/subscribe', '/pay'\n  ];\n  const matchedPayment = paymentPatterns.filter(p => pathLower.includes(p));\n  if (matchedPayment.length > 0 && code >= 200 && code < 300) {\n    findings.push({\n      title: 'DETECT: Payment/Checkout Endpoint',\n      detail: `Path: ${path}\\nMethod: ${method}\\nMatched patterns: ${matchedPayment.join(', ')}\\nPayment endpoints are high-value targets — test for price manipulation, currency confusion, race conditions on payment confirmation, and step-skipping`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 8: Role/permission assignment fields in request body ---\n  if (['POST', 'PUT', 'PATCH'].includes(method) && reqBody.length > 0) {\n    const roleFields = [\n      'role', 'permission', 'permissions', 'user_role', 'userRole',\n      'access_level', 'accessLevel', 'privilege', 'is_admin', 'isAdmin',\n      'admin', 'group', 'groups', 'role_id', 'roleId'\n    ];\n    const foundRoleFields = [];\n    for (const field of roleFields) {\n      const regex = new RegExp(`\"${field}\"\\\\s*:`, 'i');\n      if (regex.test(reqBody)) {\n        foundRoleFields.push(field);\n      }\n    }\n    if (foundRoleFields.length > 0) {\n      findings.push({\n        title: `DETECT: Role/Permission Fields in Request (${method})`,\n        detail: `Fields in request body: ${foundRoleFields.join(', ')}\\nClient-supplied role/permission fields may allow privilege escalation via mass assignment — test by adding is_admin:true or elevating role values`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 9: SPA state management exposure in response ---\n  if (respBody.length > 0) {\n    const spaPatterns = [\n      { pattern: '__NEXT_DATA__', name: 'Next.js __NEXT_DATA__' },\n      { pattern: '__NUXT__', name: 'Nuxt __NUXT__' },\n      { pattern: 'window.__STATE__', name: 'window.__STATE__' },\n      { pattern: 'window.__INITIAL_STATE__', name: 'window.__INITIAL_STATE__' },\n      { pattern: 'window.__REDUX_STATE__', name: 'Redux state' },\n      { pattern: 'window.__PRELOADED_STATE__', name: 'Preloaded state' },\n    ];\n    const foundSpa = [];\n    for (const sp of spaPatterns) {\n      if (respBody.includes(sp.pattern)) {\n        foundSpa.push(sp.name);\n      }\n    }\n    if (foundSpa.length > 0) {\n      findings.push({\n        title: 'DETECT: SPA State Management Exposure',\n        detail: `State patterns found: ${foundSpa.join(', ')}\\nSPA state dumps may contain sensitive data including user roles, feature flags, API keys, and internal IDs that are not intended for the current user context`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-business-logic:${host}:${method}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Map the full business logic flow and test for price manipulation, step skipping, replay attacks, and privilege escalation\\nSkill: ~/.claude/skills/business-logic-errors/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Business Logic Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "(req.method.eq:\"POST\" OR req.method.eq:\"PUT\" OR req.method.eq:\"PATCH\") OR resp.raw.regex:\"(?i)(eligible|verified|approved|paymentStatus|resultCode|is_premium|subscription|plan|tier)\" OR req.path.regex:\"(?i)/(checkout|payment|coupon|redeem|referral|discount)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "edd5f570-903e-4b59-ae49-97d37a18cd84",
+  "kind": "passive",
+  "name": "Business Logic Surface"
+}

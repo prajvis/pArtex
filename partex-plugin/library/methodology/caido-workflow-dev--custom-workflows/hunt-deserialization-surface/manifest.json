@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects insecure deserialization surfaces: Java, PHP, .NET, Python pickle, Ruby Marshal, and Node.js serialization formats in requests and deserialization errors in responses",
+  "id": "hunt-deserialization-surface",
+  "name": "Deserialization Surface Mapper",
+  "version": "1.0.0"
+}

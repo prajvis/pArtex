@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Surfaces Google API discovery document fetches, visibility-label query params (?labels=PANTHEON), and Proto-over-HTTP $rpc endpoints as candidates for surface enumeration",
+  "id": "hunt-google-discovery-surface",
+  "name": "Google Discovery Document Surface",
+  "version": "1.0.0"
+}

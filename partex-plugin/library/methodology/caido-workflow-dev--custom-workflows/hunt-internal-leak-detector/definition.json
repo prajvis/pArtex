@@ -1,0 +1,185 @@
+{
+  "description": "Detects RFC 1918 IPs, internal hostnames, AWS ARNs, Kubernetes refs, build paths, and CI/CD references in responses",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Internal Infrastructure Leak Detector\n * ID: hunt-internal-leak-detector\n * Category: Information Disclosure\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/server-side-request-forgery/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  const findings = [];\n\n  // --- Scan ALL response headers for internal infrastructure leaks ---\n  // Headers like X-Backend-Server, X-Upstream, X-Real-IP, Via, Location often contain private IPs\n  const allHeaderValues = Object.values(respHeaders).flat().join(' ');\n\n  const rfc1918Patterns = [\n    /\\b10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\b/,\n    /\\b172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}\\b/,\n    /\\b192\\.168\\.\\d{1,3}\\.\\d{1,3}\\b/,\n  ];\n\n  const internalHostnameRe = /[a-zA-Z0-9-]+\\.(internal|corp|local|intranet|private)\\b/i;\n\n  // Check headers for RFC1918 IPs\n  for (const re of rfc1918Patterns) {\n    const match = re.exec(allHeaderValues);\n    if (match) {\n      findings.push({\n        slug: 'rfc1918-header',\n        title: 'DETECT: RFC1918 Private IP in Response Header',\n        detail: `Private IP: ${match[0]}\\nPrivate IP found in response headers — reveals internal network topology and backend addressing`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // Check headers for internal hostnames\n  const headerHostMatch = allHeaderValues.match(internalHostnameRe);\n  if (headerHostMatch) {\n    findings.push({\n      slug: 'internal-hostname-header',\n      title: 'DETECT: Internal Hostname in Response Header',\n      detail: `Hostname: ${headerHostMatch[0]}\\nInternal hostname found in response headers — reveals naming conventions and internal services`,\n      confidence: 'Medium',\n    });\n  }\n\n  if ((response.getBody()?.length ?? 0) > 500000) {\n    // Still emit header-based findings even if body is too large\n    for (const f of findings) {\n      const dedupeKey = `detect:hunt-internal-leak:${host}:${path}:${f.slug}`;\n      await sdk.findings.create({\n        title: f.title,\n        description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Map internal infrastructure from leaked references. Use SSRF to reach internal IPs and hostnames. Enumerate cloud resources from ARNs.\\nSkill: ~/.claude/skills/server-side-request-forgery/`,\n        reporter: 'openhunt-detect',\n        request,\n        dedupeKey: dedupeKey,\n      });\n    }\n    return;\n  }\n\n  // Skip binary content types\n  if (/^(image|audio|video|font)\\//.test(contentType)) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Check both headers and body for remaining detections\n  const headerStr = Object.entries(respHeaders)\n    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)\n    .join('\\n');\n  const searchText = headerStr + '\\n' + respBody;\n\n  // --- Detection 1: rfc1918 in body (skip if already found in headers) ---\n  if (!findings.some(f => f.slug === 'rfc1918-header')) {\n    for (const re of rfc1918Patterns) {\n      const match = re.exec(searchText);\n      if (match) {\n        findings.push({\n          slug: 'rfc1918',\n          title: 'DETECT: RFC1918 Private IP Address Leaked',\n          detail: `Private IP: ${match[0]}\\nInternal IP addresses reveal network topology and can be used to target SSRF attacks at internal services`,\n          confidence: 'Medium',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 2: internal-hostname in body (skip if already found in headers) ---\n  if (!findings.some(f => f.slug === 'internal-hostname-header')) {\n    const hostnameMatch = searchText.match(internalHostnameRe);\n    if (hostnameMatch) {\n      findings.push({\n        slug: 'internal-hostname',\n        title: 'DETECT: Internal Hostname Leaked',\n        detail: `Hostname: ${hostnameMatch[0]}\\nInternal hostnames reveal naming conventions and can be used to enumerate internal services via SSRF or DNS rebinding`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 3: aws-arn ---\n  const arnMatch = searchText.match(/arn:aws:[a-z0-9-]+:[a-z0-9-]*:\\d{12}:[^\\s'\"]{1,100}/);\n  if (arnMatch) {\n    findings.push({\n      slug: 'aws-arn',\n      title: 'DETECT: AWS ARN Leaked in Response',\n      detail: `ARN: ${arnMatch[0].substring(0, 200)}\\nExposes AWS account ID, service, and resource path — enables cross-account enumeration and privilege escalation`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 4: kubernetes ---\n  const k8sMatch = searchText.match(/[a-z0-9-]+\\.[a-z0-9-]+\\.svc\\.cluster\\.local/);\n  if (k8sMatch) {\n    findings.push({\n      slug: 'kubernetes',\n      title: 'DETECT: Kubernetes Service DNS Name Leaked',\n      detail: `K8s service: ${k8sMatch[0]}\\nKubernetes internal DNS names reveal cluster topology — target via SSRF to access internal services`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 5: docker-image ---\n  const dockerPatterns = [\n    /(gcr\\.io)\\/[^\\s'\"]{1,100}/,\n    /(docker\\.io)\\/[^\\s'\"]{1,100}/,\n    /([a-z]+\\.azurecr\\.io)\\/[^\\s'\"]{1,100}/,\n    /(\\d+\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com)\\/[^\\s'\"]{1,100}/,\n  ];\n  for (const re of dockerPatterns) {\n    const match = re.exec(searchText);\n    if (match) {\n      findings.push({\n        slug: 'docker-image',\n        title: 'DETECT: Container Registry Image Reference Leaked',\n        detail: `Image reference: ${match[0].substring(0, 200)}\\nContainer registry references expose internal image names and may allow unauthenticated pulls`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 6: cicd-path ---\n  const cicdPatterns = [\n    { re: /\\/var\\/lib\\/jenkins/, name: 'Jenkins home' },\n    { re: /\\/home\\/runner/, name: 'GitHub Actions runner' },\n    { re: /\\/home\\/circleci/, name: 'CircleCI runner' },\n    { re: /GITHUB_ACTIONS/, name: 'GitHub Actions env var' },\n  ];\n  for (const { re, name } of cicdPatterns) {\n    const match = re.exec(searchText);\n    if (match) {\n      findings.push({\n        slug: 'cicd-path',\n        title: `DETECT: CI/CD Path Leaked (${name})`,\n        detail: `CI/CD indicator: ${match[0]}\\nCI/CD paths reveal the build environment and may indicate that secrets or build artifacts are accessible`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-internal-leak:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Map internal infrastructure from leaked references. Use SSRF to reach internal IPs and hostnames. Enumerate cloud resources from ARNs.\\nSkill: ~/.claude/skills/server-side-request-forgery/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Internal Leak Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "085beb6f-9bb8-47cc-b7c5-638ef86cc748",
+  "kind": "passive",
+  "name": "Internal Leak Detector"
+}

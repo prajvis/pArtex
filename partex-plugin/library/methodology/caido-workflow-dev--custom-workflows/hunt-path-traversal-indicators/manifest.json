@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects path traversal payloads in requests and filesystem access indicators in responses",
+  "id": "hunt-path-traversal-indicators",
+  "name": "Path Traversal Indicators",
+  "version": "1.0.0"
+}

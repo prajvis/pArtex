@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects XSLT processing surface: vendor error strings, transformer exceptions, system-property reflection, Solr wt=xslt parameter, and XSL file uploads",
+  "id": "hunt-xslt-processing-surface",
+  "name": "XSLT Processing Surface",
+  "version": "1.0.0"
+}

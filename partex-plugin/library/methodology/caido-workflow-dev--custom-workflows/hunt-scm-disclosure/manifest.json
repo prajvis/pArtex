@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects exposed version control files (Git, SVN, Mercurial, Bazaar), configuration files, environment files, dependency manifests, backup files/archives, shell scripts, and sensitive OS/server artifacts",
+  "id": "hunt-scm-disclosure",
+  "name": "SCM, Config & Archive Disclosure",
+  "version": "1.0.0"
+}

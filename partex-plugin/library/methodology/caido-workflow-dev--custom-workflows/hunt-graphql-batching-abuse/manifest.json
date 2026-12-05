@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects GraphQL endpoints accepting batched array payloads that enable rate-limit bypass and brute-force amplification",
+  "id": "hunt-graphql-batching-abuse",
+  "name": "GraphQL Batching Abuse",
+  "version": "1.0.0"
+}

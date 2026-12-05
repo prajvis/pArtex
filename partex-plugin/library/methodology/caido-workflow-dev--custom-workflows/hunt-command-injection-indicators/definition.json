@@ -1,0 +1,185 @@
+{
+  "description": "Detects shell/interpreter error patterns in responses and command-injection-prone parameter names with suspicious values",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Command Injection Indicators\n * ID: hunt-command-injection-indicators\n * Category: Injection\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/command-injection/\n * Community overlap: OWASP Top 25 community workflow flags some cmd-parameter names by name only;\n *   we complement with (a) response error pattern analysis and (b) parameter-value analysis for\n *   path/operator characters — not just parameter name matching.\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n\n  // --- Detection A: Response body shell error patterns ---\n  const shellErrorPatterns = [\n    { re: /\\/bin\\/(?:sh|bash|dash|zsh|ksh)\\s*:\\s*\\S+\\s*:\\s*(?:command not found|not found|No such file|Permission denied)/i, name: 'Unix shell error (/bin/sh or /bin/bash)' },\n    { re: /\\bcommand not found\\b/i, name: 'command not found' },\n    { re: /sh:\\s*\\d+:\\s*\\S+:\\s*(?:not found|Permission denied|Syntax error)/i, name: 'sh: N: error' },\n    { re: /sh:\\s*line\\s*\\d+:\\s*/i, name: 'sh: line N: error' },\n    { re: /'[^']{0,100}'\\s+is not recognized as an internal or external command/i, name: 'Windows cmd not recognized' },\n    { re: /The system cannot find the path specified/i, name: 'Windows path not found' },\n    { re: /is not recognized as the name of a cmdlet, function, script file, or operable program/i, name: 'PowerShell cmdlet not found' },\n    { re: /SyntaxError:\\s*EOL while scanning string literal/i, name: 'Python EOL string literal (code injection)' },\n    { re: /NameError:\\s*name\\s+'[^']+'\\s+is not defined/i, name: 'Python NameError (code injection)' },\n  ];\n\n  for (const { re, name } of shellErrorPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: Command Injection Error in Response (${name})`,\n        detail: `Response contains shell/interpreter error: ${name}\\nStatus: ${code}\\nThis confirms user input is reaching command execution context\\nTest for blind injection via time delays (sleep 5) or out-of-band (curl/ping to collaborator)`,\n        confidence: 'High',\n        slug: 'CmdInjErrorResp',\n      });\n      break; // One error-pattern finding per response\n    }\n  }\n\n  // --- Detection B: Request parameters with command-like names AND suspicious values ---\n  // Parameter names that commonly appear in command injection surfaces\n  const cmdParamNames = /[?&](cmd|exec|command|execute|ping|query|jump|code|reg|do|func|arg|option|load|process|step|read|feature|exe|module|payload|run|print|shell|daemon|upload|dir|action|log|ip|cli|host|hostname|target|address|server|domain|url|file|path|filename)=/i;\n\n  // Value patterns suggesting OS command/path content\n  const suspiciousValue = /[\\/|;&]|&&|\\|\\||`|\\$\\(|%0[aAdD]|%7[cC]|%26|%3[bB]|^\\/[a-zA-Z]/;\n\n  const fullInput = (query ? '?' + query : '') + ' ' + reqBody;\n\n  if (cmdParamNames.test(fullInput)) {\n    const paramMatch = fullInput.match(cmdParamNames);\n    const paramName = paramMatch ? paramMatch[1] : 'unknown';\n\n    // Extract the parameter value\n    const valueRe = new RegExp(`[?&]${paramName}=([^&\\\\s]+)`, 'i');\n    const valueMatch = valueRe.exec(fullInput);\n    let paramValue = '';\n    if (valueMatch) {\n      try {\n        paramValue = decodeURIComponent(valueMatch[1]);\n      } catch (_) {\n        paramValue = valueMatch[1];\n      }\n      // Double-decode to catch double-encoded payloads (e.g. %257c → %7c → |)\n      try {\n        paramValue = decodeURIComponent(paramValue);\n      } catch (_) {}\n    }\n\n    if (paramValue && suspiciousValue.test(paramValue)) {\n      findings.push({\n        title: 'DETECT: Command-Injection-Prone Parameter with Suspicious Value',\n        detail: `Parameter \"${paramName}\" has a value containing shell operator or path characters\\nValue (truncated): ${paramValue.substring(0, 80)}\\nStatus: ${code}\\nTest with: ${paramName}=;sleep+5, ${paramName}=||id, ${paramName}=$(id)`,\n        confidence: 'Medium',\n        slug: 'CmdInjParamValue',\n      });\n    } else if (paramValue) {\n      // Flag the parameter name surface even without obviously suspicious value\n      findings.push({\n        title: 'DETECT: Command-Injection-Prone Parameter Name',\n        detail: `Parameter \"${paramName}\" is a high-risk name for OS command injection\\nValue: ${paramValue.substring(0, 80)}\\nStatus: ${code}\\nTest with command separators: ;id, |id, &&id, \\`id\\`, $(id)`,\n        confidence: 'Low',\n        slug: 'CmdInjParamName',\n      });\n    }\n  }\n\n  // --- Detection C: Blind timing/OOB probe responses ---\n  // Unusually slow responses to cmd-param endpoints may indicate blind injection\n  // (Caido doesn't expose roundtrip time in passive workflows by default, skip)\n\n  // --- Detection D: Windows command output patterns in response ---\n  const winOutputPatterns = [\n    { re: /Volume in drive [A-Z] (?:is|has no label)/i, name: 'Windows dir listing output' },\n    { re: /Directory of [A-Z]:\\\\/i, name: 'Windows dir command output' },\n    { re: /\\d+ File\\(s\\)\\s+[\\d,]+ bytes/i, name: 'Windows dir summary' },\n    { re: /Microsoft Windows \\[Version \\d+\\.\\d+\\.\\d+\\]/i, name: 'Windows ver command output' },\n    { re: /uid=\\d+\\([\\w-]+\\)\\s+gid=\\d+\\([\\w-]+\\)/i, name: 'Unix id command output' },\n    { re: /total \\d+\\ndrwx/m, name: 'Unix ls -la output' },\n  ];\n\n  for (const { re, name } of winOutputPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: Command Output in Response (${name})`,\n        detail: `Response contains output consistent with OS command execution: ${name}\\nThis is a HIGH confidence indicator of successful command injection`,\n        confidence: 'High',\n        slug: 'CmdOutputResp',\n      });\n      break;\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-command-injection:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/command-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Command Injection Indicators",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f",
+  "kind": "passive",
+  "name": "Command Injection Indicators"
+}

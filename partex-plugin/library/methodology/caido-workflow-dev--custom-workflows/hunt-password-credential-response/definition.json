@@ -1,0 +1,185 @@
+{
+  "description": "Detects passwords, secrets, private keys, database connection strings, AWS credentials, password hashes, and other sensitive data in HTTP response bodies",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Password / Credential in Response\n * ID: hunt-password-credential-response\n * Category: Information Disclosure\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/account-takeover/, ~/.claude/skills/api-key-leaks/\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respBody = response.getBody()?.toText() ?? '';\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Only check successful responses with content\n  if (code < 200 || code >= 400 || respBody.length === 0) return;\n\n  // Skip binary content types\n  if (contentType.includes('image/') || contentType.includes('font/') || contentType.includes('audio/') || contentType.includes('video/')) return;\n\n  // --- Documentation / tutorial page detection ---\n  const pathLower = path.toLowerCase();\n  const isDocPath = /\\/(docs?|documentation|api-?docs|guide|tutorial|getting-?started|quickstart|reference|help|support|learn|blog|changelog|faq|wiki|kb|knowledge|how-?to|example|samples?|readme|setup|install|config)/i.test(pathLower);\n  const isDocPage = contentType.includes('text/html') && (\n    /<(article|section)[^>]*class=\"[^\"]*doc/i.test(respBody.substring(0, 5000)) ||\n    /class=\"(documentation|docs|api-doc|guide|tutorial|content-body|markdown-body|readme|prose|article-content|help-content|doc-content)\"/i.test(respBody.substring(0, 5000)) ||\n    /<title>[^<]*(Documentation|Docs|Guide|Tutorial|API Reference|Getting Started|How to|Setup|README)/i.test(respBody.substring(0, 2000))\n  );\n\n  // Helper: check if a match at a given index is inside a code example\n  function isCodeContext(body, idx) {\n    const before = body.substring(Math.max(0, idx - 500), idx);\n    const lastPre = before.lastIndexOf('<pre');\n    const lastPreClose = before.lastIndexOf('</pre');\n    const lastCode = before.lastIndexOf('<code');\n    const lastCodeClose = before.lastIndexOf('</code');\n    if (lastPre > lastPreClose) return true;\n    if (lastCode > lastCodeClose) return true;\n    const fences = (before.match(/```/g) || []).length;\n    if (fences % 2 === 1) return true;\n    return false;\n  }\n\n  // Helper: check if surrounding text has documentation indicators\n  function hasDocContext(body, idx, matchLen) {\n    const ctx = body.substring(Math.max(0, idx - 200), Math.min(body.length, idx + matchLen + 200)).toLowerCase();\n    return /\\b(example|sample|tutorial|demo|placeholder|test|your.?key|replace|dummy|documentation|guide|how.?to|configure|setup|config|step \\d|instruction|snippet|template)\\b/.test(ctx);\n  }\n\n  // Placeholder values that look like keys but are examples\n  const placeholderRe = /EXAMPLE|xxxx|YOUR_|placeholder|dummy|sample|test_?key|fake|changeme|replace.?with|insert.?your|<your|0{8,}|1{8,}/i;\n\n  const findings = [];\n\n  // --- Detection 1: Password/secret fields in JSON-like content (any text response) ---\n  {\n    const credFieldRe = /\"(password|passwd|pass_word|secret|private_key|privateKey|credentials|apiKey|api_key|apiSecret|api_secret|secret_key|secretKey|access_token|refresh_token|auth_token|token_secret|client_secret|encryption_key|encryptionKey|master_key|masterKey)\"\\s*:\\s*\"[^\"]{2,}\"/i;\n    const match = respBody.match(credFieldRe);\n    if (match) {\n      const fieldName = match[1];\n      // Skip if value looks like a placeholder\n      const fullFieldMatch = respBody.match(new RegExp(`\"${fieldName}\"\\\\s*:\\\\s*\"([^\"]{2,})\"`));\n      const isPlaceholder = fullFieldMatch && placeholderRe.test(fullFieldMatch[1]);\n      // Skip if on a documentation page inside a code block or with doc context\n      const isDocExample = (isDocPath || isDocPage) && (isCodeContext(respBody, match.index) || hasDocContext(respBody, match.index, match[0].length));\n\n      if (!isPlaceholder && !isDocExample) {\n        // Redact the actual value for the finding\n        const contextMatch = respBody.match(new RegExp(`\"${fieldName}\"\\\\s*:\\\\s*\"[^\"]{0,3}`));\n        findings.push({\n          slug: 'credential-field',\n          title: 'DETECT: Credential Field in Response',\n          detail: `Credential field \"${fieldName}\" with non-empty value found in response body\\nContext: ${contextMatch ? contextMatch[0] + '...' : match[0].substring(0, 60) + '...'}\\nSensitive credentials should never be returned in API responses`,\n        });\n      }\n    }\n  }\n\n  // --- Detection 2: PEM private key headers ---\n  const pemRe = /-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY|EC PRIVATE KEY|DSA PRIVATE KEY|OPENSSH PRIVATE KEY)-----/;\n  const pemMatch = respBody.match(pemRe);\n  if (pemMatch) {\n    // PEM keys in doc pages inside code blocks are examples\n    const pemIsDoc = (isDocPath || isDocPage) && isCodeContext(respBody, pemMatch.index);\n    if (!pemIsDoc) {\n      findings.push({\n        slug: 'pem-private-key',\n        title: 'DETECT: Private Key in Response',\n        detail: `PEM private key header found: ${pemMatch[0]}\\nPath: ${path}\\nPrivate key exposure allows impersonation, TLS MITM, and signing forgery`,\n      });\n    }\n  }\n\n  // --- Detection 3: PEM certificate (lower severity but still notable) ---\n  if (/-----BEGIN CERTIFICATE-----/.test(respBody) && !pemMatch) {\n    // Skip certificates on doc pages (common in TLS/SSL setup guides)\n    if (!(isDocPath || isDocPage)) {\n      findings.push({\n        slug: 'pem-certificate',\n        title: 'DETECT: Certificate in Response',\n        detail: `PEM certificate found in response body\\nPath: ${path}\\nCertificate exposure reveals infrastructure details — check if private key is also accessible`,\n      });\n    }\n  }\n\n  // --- Detection 4: Database connection strings ---\n  const dbConnRe = /(mongodb(\\+srv)?:\\/\\/[^\\s\"']{5,}|mysql:\\/\\/[^\\s\"']{5,}|postgres(ql)?:\\/\\/[^\\s\"']{5,}|redis:\\/\\/[^\\s\"']{5,}|jdbc:[a-z]+:\\/\\/[^\\s\"']{5,})/i;\n  const dbMatch = respBody.match(dbConnRe);\n  if (dbMatch) {\n    const connStr = dbMatch[1];\n    // Skip example connection strings on doc pages\n    const dbIsDoc = (isDocPath || isDocPage) && (isCodeContext(respBody, dbMatch.index) || hasDocContext(respBody, dbMatch.index, dbMatch[0].length));\n    // Skip if host part is localhost/example.com/placeholder\n    const dbIsExample = /localhost|127\\.0\\.0\\.1|example\\.com|your[_-]?host|HOSTNAME|db[_-]?host/i.test(connStr);\n    if (!dbIsDoc && !dbIsExample) {\n      // Redact credentials in connection string for display\n      const redacted = connStr.replace(/:\\/\\/([^:]+):([^@]+)@/, '://***:***@');\n      findings.push({\n        slug: 'db-connection-string',\n        title: 'DETECT: Database Connection String in Response',\n        detail: `Database connection string found: ${redacted.substring(0, 100)}\\nPath: ${path}\\nConnection strings expose database type, host, port, and potentially credentials`,\n      });\n    }\n  }\n\n  // --- Detection 5: AWS access key patterns ---\n  const awsKeyRe = /\\b(AKIA[0-9A-Z]{16})\\b/;\n  const awsKeyMatch = respBody.match(awsKeyRe);\n  if (awsKeyMatch) {\n    const awsIsDoc = (isDocPath || isDocPage) && (isCodeContext(respBody, awsKeyMatch.index) || hasDocContext(respBody, awsKeyMatch.index, awsKeyMatch[0].length));\n    if (!awsIsDoc) {\n      findings.push({\n        slug: 'aws-access-key',\n        title: 'DETECT: AWS Access Key in Response',\n        detail: `AWS access key ID found: ${awsKeyMatch[1].substring(0, 8)}...\\nPath: ${path}\\nAWS access keys grant API access — check for corresponding secret key and test permissions with enumerate-iam`,\n      });\n    }\n  }\n\n  // --- Detection 6: AWS secret access key ---\n  const awsSecretRe = /aws_secret_access_key\\s*[=:]\\s*[\"']?([A-Za-z0-9/+=]{40})[\"']?/i;\n  const awsSecretMatch = respBody.match(awsSecretRe);\n  if (awsSecretMatch) {\n    const awsSecIsDoc = (isDocPath || isDocPage) && (isCodeContext(respBody, awsSecretMatch.index) || hasDocContext(respBody, awsSecretMatch.index, awsSecretMatch[0].length));\n    if (!awsSecIsDoc) {\n      findings.push({\n        slug: 'aws-secret-key',\n        title: 'DETECT: AWS Secret Access Key in Response',\n        detail: `AWS secret access key pattern found in response\\nPath: ${path}\\nFull AWS credential exposure — immediate risk of account compromise`,\n      });\n    }\n  }\n\n  // --- Detection 7: Password hash patterns ---\n  const hashRe = /(\\$2[aby]\\$[0-9]{2}\\$[A-Za-z0-9./]{53}|\\$6\\$[A-Za-z0-9./]+\\$[A-Za-z0-9./]{86}|\\$5\\$[A-Za-z0-9./]+\\$[A-Za-z0-9./]{43})/;\n  const hashMatch = respBody.match(hashRe);\n  if (hashMatch) {\n    findings.push({\n      slug: 'password-hash',\n      title: 'DETECT: Password Hash in Response',\n      detail: `Password hash found in response: ${hashMatch[1].substring(0, 20)}...\\nPath: ${path}\\nPassword hashes can be cracked offline — bcrypt, SHA-256 crypt, or SHA-512 crypt detected`,\n    });\n  }\n\n  // --- Detection 8: Firebase config with API key ---\n  const firebaseRe = /[\"']?apiKey[\"']?\\s*[=:]\\s*[\"']AIza[A-Za-z0-9_-]{35}[\"']/;\n  const firebaseMatch = respBody.match(firebaseRe);\n  if (firebaseMatch && /firebase/i.test(respBody)) {\n    const fbIsDoc = (isDocPath || isDocPage) && (isCodeContext(respBody, firebaseMatch.index) || hasDocContext(respBody, firebaseMatch.index, firebaseMatch[0].length));\n    if (!fbIsDoc) {\n      findings.push({\n        slug: 'firebase-config',\n        title: 'DETECT: Firebase Config with API Key',\n        detail: `Firebase configuration with API key found in response\\nPath: ${path}\\nTest for misconfigured Firestore/RTDB rules, auth domain takeover, and cloud function enumeration`,\n      });\n    }\n  }\n\n  // --- Detection 9: Generic high-entropy secrets in common key patterns ---\n  const genericSecretRe = /\"(smtp_password|db_password|database_password|jwt_secret|jwt_key|signing_key|webhook_secret|github_token|gitlab_token|slack_token|stripe_sk|twilio_auth)\"\\s*:\\s*\"[^\"]{8,}\"/i;\n  const genericMatch = respBody.match(genericSecretRe);\n  if (genericMatch) {\n    const genIsDoc = (isDocPath || isDocPage) && (isCodeContext(respBody, genericMatch.index) || hasDocContext(respBody, genericMatch.index, genericMatch[0].length));\n    const genIsPlaceholder = placeholderRe.test(genericMatch[0]);\n    if (!genIsDoc && !genIsPlaceholder) {\n      findings.push({\n        slug: 'generic-secret',\n        title: 'DETECT: Secret Value in Response',\n        detail: `Secret field \"${genericMatch[1]}\" with value found in response\\nPath: ${path}\\nService credentials should never be exposed in API responses`,\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-password-credential-response:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nNext step: Verify credential validity, check for additional exposed endpoints, assess blast radius\\nSkill: ~/.claude/skills/account-takeover/, ~/.claude/skills/api-key-leaks/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Password / Credential in Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: font/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "a3f18b7c-6e24-4d9a-82c1-5f0e3d9b7a46",
+  "kind": "passive",
+  "name": "Password / Credential in Response"
+}

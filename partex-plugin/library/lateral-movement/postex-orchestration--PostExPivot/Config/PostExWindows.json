@@ -1,0 +1,29 @@
+{
+  "checklist": [
+    {"step": "User context", "command": "whoami /all", "purpose": "Privileges, groups, SIDs"},
+    {"step": "System info", "command": "systeminfo", "purpose": "OS version, hotfixes, domain"},
+    {"step": "Privileges", "command": "whoami /priv", "purpose": "SeImpersonate = Potato privesc"},
+    {"step": "Running services", "command": "sc query state= all | findstr /i \"service_name state\"", "purpose": "Unquoted paths, weak perms"},
+    {"step": "Network connections", "command": "netstat -ano", "purpose": "Internal services, pivot targets"},
+    {"step": "Network config", "command": "ipconfig /all", "purpose": "Domain, DNS, multi-homed"},
+    {"step": "Domain info", "command": "net user /domain 2>nul && net group \"Domain Admins\" /domain 2>nul", "purpose": "Domain membership, DA list"},
+    {"step": "Stored creds", "command": "cmdkey /list", "purpose": "Saved credentials for runas"},
+    {"step": "Unquoted service paths", "command": "wmic service get name,displayname,pathname,startmode | findstr /i /v \"C:\\Windows\"", "purpose": "Unquoted path privesc"},
+    {"step": "AlwaysInstallElevated", "command": "reg query HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Installer /v AlwaysInstallElevated 2>nul", "purpose": "MSI privesc"},
+    {"step": "Autologon creds", "command": "reg query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\" 2>nul", "purpose": "Plaintext passwords"},
+    {"step": "Scheduled tasks", "command": "schtasks /query /fo TABLE /v | findstr /v \"Microsoft\"", "purpose": "Tasks with writable scripts"},
+    {"step": "Installed software", "command": "dir \"C:\\Program Files\" && dir \"C:\\Program Files (x86)\"", "purpose": "Attack surface"},
+    {"step": "PowerShell history", "command": "type %APPDATA%\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt 2>nul", "purpose": "Previous commands, passwords"},
+    {"step": "Unattend files", "command": "dir /s /b C:\\*unattend.xml C:\\*sysprep.inf C:\\*web.config 2>nul", "purpose": "Setup passwords"}
+  ],
+  "automated_tools": [
+    {"name": "WinPEAS", "command": "winPEASany.exe"},
+    {"name": "PowerUp", "command": "Import-Module .\\PowerUp.ps1; Invoke-AllChecks"},
+    {"name": "Seatbelt", "command": "Seatbelt.exe -group=all"}
+  ],
+  "token_impersonation": {
+    "check": "whoami /priv | findstr SeImpersonate",
+    "tools": ["PrintSpoofer", "GodPotato", "JuicyPotato", "RoguePotato"],
+    "condition": "Requires SeImpersonatePrivilege or SeAssignPrimaryTokenPrivilege"
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Passively detects GraphQL endpoints, introspection responses, IDE/playground access, batch query support, field suggestion oracles, and explicitly blocked introspection",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: GraphQL Introspection Detector\n * ID: hunt-graphql-introspection-detector\n * Category: Injection\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/graphql-injection/\n * Community overlap: introspection-query (that workflow GENERATES introspection payloads for active testing;\n *   this workflow passively DETECTS GraphQL endpoints and introspection responses in observed traffic)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // --- Detection A: Request-side GraphQL endpoint detection ---\n\n  // A1: Known GraphQL path patterns\n  const isGraphQLPath = /\\/(graphql|gql|api\\/graphql|v[0-9]+\\/graphql|graphql\\/v[0-9]+|query|__graphql)\\b/i.test(path);\n\n  // A2: POST with JSON body containing \"query\" field (GraphQL over HTTP)\n  const isGraphQLPost = method === 'POST' &&\n    reqContentType.includes('application/json') &&\n    /[\"']query[\"']\\s*:/.test(reqBody);\n\n  // A3: GET request with ?query= parameter containing GraphQL syntax\n  const queryParam = decodeURIComponent(query);\n  const isGraphQLGet = method === 'GET' &&\n    /[?&]query=/.test('?' + query) &&\n    /[{]|__typename|mutation|subscription/.test(queryParam);\n\n  if (isGraphQLPath || isGraphQLPost || isGraphQLGet) {\n    const endpointReason = isGraphQLPath\n      ? `GraphQL path pattern: ${path}`\n      : isGraphQLPost\n        ? 'POST request with JSON body containing \"query\" field'\n        : 'GET request with ?query= parameter containing GraphQL syntax';\n\n    findings.push({\n      title: 'DETECT: GraphQL Endpoint Identified',\n      detail: `GraphQL endpoint detected via request analysis\\nReason: ${endpointReason}\\nMethod: ${method} ${path}\\nStatus: ${code}\\nNext steps: Run introspection query, test for field suggestions, check for batch query support`,\n      confidence: isGraphQLPath ? 'High' : 'Medium',\n      slug: 'GraphQLEndpointIdentified',\n    });\n  }\n\n  // --- Detection B: Response-side GraphQL response detection ---\n\n  const isJSON = respContentType.includes('json') || respContentType.includes('graphql');\n  const isHTML = respContentType.includes('html');\n\n  if (isJSON && respBody.length > 0) {\n    // B1: __typename field — definitive GraphQL indicator\n    if (respBody.includes('\"__typename\"')) {\n      findings.push({\n        title: 'DETECT: GraphQL __typename in Response',\n        detail: '__typename field present in JSON response — confirms GraphQL API\\nThis field is automatically added by GraphQL type resolution\\nEndpoint accepts GraphQL queries and returns typed results',\n        confidence: 'High',\n        slug: 'GraphQLTypenameInResponse',\n      });\n    }\n\n    // B2: __schema — full introspection response\n    if (respBody.includes('\"__schema\"') || respBody.includes('\"queryType\"')) {\n      const hasSchema = respBody.includes('\"__schema\"');\n      findings.push({\n        title: hasSchema\n          ? 'DETECT: GraphQL Introspection Response (__schema exposed)'\n          : 'DETECT: GraphQL Schema Metadata in Response (queryType)',\n        detail: hasSchema\n          ? 'Full GraphQL schema introspection data returned in response\\n__schema contains complete type system, all fields, and mutations\\nExtract full schema: use graphql-voyager or graphdoc to visualize attack surface'\n          : 'GraphQL schema metadata (queryType/mutationType) exposed in response\\nPartial introspection data returned — map available operation types',\n        confidence: 'High',\n        slug: hasSchema ? 'GraphQLIntrospectionSchemaExposed' : 'GraphQLQueryTypeExposed',\n      });\n    }\n\n    // B3: GraphQL error format — errors + message + locations/path/extensions\n    const hasErrors = respBody.includes('\"errors\"');\n    const hasMessage = respBody.includes('\"message\"');\n    const hasLocations = respBody.includes('\"locations\"');\n    const hasExtensions = respBody.includes('\"extensions\"');\n    const hasPath = /\"path\"\\s*:\\s*\\[/.test(respBody);\n\n    if (hasErrors && hasMessage && (hasLocations || hasPath || hasExtensions)) {\n      // Separate check: field suggestion within error\n      const suggestionMatch = respBody.match(/Did you mean [\"`']?(\\w+)[\"`']?/i) ||\n        respBody.match(/Cannot query field [\"`'](\\w+)[\"`'] on type [\"`'](\\w+)[\"`']/i);\n\n      if (suggestionMatch) {\n        findings.push({\n          title: 'DETECT: GraphQL Field Suggestion Oracle Active',\n          detail: `GraphQL error reveals schema via field suggestions: \"${suggestionMatch[0].substring(0, 150)}\"\\nField suggestions allow schema reconstruction without introspection being enabled\\nUse clairvoyance (https://github.com/nikitastupin/clairvoyance) for automated enumeration`,\n          confidence: 'High',\n          slug: 'GraphQLFieldSuggestionOracle',\n        });\n      } else {\n        findings.push({\n          title: 'DETECT: GraphQL Error Format in Response',\n          detail: 'Response matches GraphQL error envelope format (errors[].message + locations/path/extensions)\\nConfirms GraphQL server even without data field\\nTest for introspection, field enumeration, and injection via error messages',\n          confidence: 'Medium',\n          slug: 'GraphQLErrorFormatInResponse',\n        });\n      }\n    }\n  }\n\n  // --- Detection C: GraphQL IDE / Playground detection ---\n  if (isHTML && respBody.length > 0) {\n    const idePatterns = [\n      { re: /<title>GraphiQL<\\/title>/i, name: 'GraphiQL IDE' },\n      { re: /graphql[\\s-]*playground/i, name: 'GraphQL Playground' },\n      { re: /id\\s*=\\s*[\"']graphiql[\"']/i, name: 'GraphiQL (div mount)' },\n      { re: /<div[^>]+id\\s*=\\s*[\"']graphiql[\"']/i, name: 'GraphiQL (div mount)' },\n      { re: /graphql-playground/i, name: 'GraphQL Playground (npm)' },\n      { re: /altair[\\s-]*graphql/i, name: 'Altair GraphQL Client' },\n      { re: /graphql[\\s-]*voyager/i, name: 'GraphQL Voyager' },\n    ];\n\n    for (const { re, name } of idePatterns) {\n      if (re.test(respBody)) {\n        findings.push({\n          title: `DETECT: GraphQL IDE / Playground Accessible (${name})`,\n          detail: `${name} is publicly accessible at ${path}\\nAllows interactive schema exploration, query execution, and mutation testing\\nShould not be exposed in production — extract full schema from playground`,\n          confidence: 'High',\n          slug: 'GraphQLIDEPlayground' + name.replace(/[^a-zA-Z0-9]/g, '').substring(0, 20),\n        });\n        break; // One IDE finding per response\n      }\n    }\n  }\n\n  // --- Detection D: Batch query support ---\n  if (method === 'POST' && isGraphQLPost) {\n    const trimmedReq = reqBody.trim();\n    if (trimmedReq.startsWith('[') && /\"query\"\\s*:/.test(trimmedReq)) {\n      findings.push({\n        title: 'DETECT: GraphQL Batch Query Detected',\n        detail: 'POST body is a JSON array of GraphQL operations — batch query support confirmed\\nBatch queries enable:\\n- Rate limit bypass (many mutations in one HTTP request)\\n- Timing attacks via aliased parallel queries\\n- Resource exhaustion via large batches\\nTest: send array of 100+ identical mutations to bypass per-request rate limits',\n        confidence: 'High',\n        slug: 'GraphQLBatchQueryDetected',\n      });\n    }\n\n    // Multiple aliases in a single query body\n    const aliasCount = (reqBody.match(/\\b\\w+\\s*:\\s*\\w+\\s*[({]/g) ?? []).length;\n    if (aliasCount >= 3 && !trimmedReq.startsWith('[')) {\n      findings.push({\n        title: 'DETECT: GraphQL Alias Abuse Pattern',\n        detail: `Query contains ${aliasCount} aliases — multiple field resolution in single request\\nAliases bypass per-field rate limits and enable brute-force attacks\\nTest for alias-based credential stuffing on login/auth mutations`,\n        confidence: 'Medium',\n        slug: 'GraphQLAliasAbusePattern',\n      });\n    }\n  }\n\n  // --- Detection E: Introspection explicitly blocked ---\n  if (isJSON && respBody.length > 0) {\n    const introspectionBlockedPatterns = [\n      /introspection (is not allowed|has been disabled|is disabled)/i,\n      /introspection queries are disabled/i,\n      /GraphQL introspection is not allowed/i,\n      /Introspection not supported/i,\n    ];\n\n    for (const re of introspectionBlockedPatterns) {\n      if (re.test(respBody)) {\n        findings.push({\n          title: 'DETECT: GraphQL Endpoint with Introspection Disabled',\n          detail: 'GraphQL endpoint confirmed — introspection is explicitly disabled\\nThis is a GraphQL endpoint worth mapping despite the restriction\\nBypass techniques:\\n- Field suggestion enumeration (clairvoyance)\\n- Try \\\\n or whitespace before __schema to bypass naive blocking\\n- Check for development/staging endpoints with introspection enabled\\n- Look for __schema in cached/logged responses',\n          confidence: 'High',\n          slug: 'GraphQLIntrospectionDisabled',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-graphql-introspection:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n\\n${f.detail}\\n\\nSkill: ~/.claude/skills/graphql-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "GraphQL Introspection Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(graphql|graphiql|gql|api/graphql|__graphql|query)\" OR resp.raw.cont:\"application/json\" OR req.raw.cont:\"__schema\" OR req.raw.cont:\"__type\" OR resp.raw.cont:\"graphiql\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "1b34db7b-1e76-4bca-b491-55a4db8b7639",
+  "kind": "passive",
+  "name": "GraphQL Introspection Detector"
+}

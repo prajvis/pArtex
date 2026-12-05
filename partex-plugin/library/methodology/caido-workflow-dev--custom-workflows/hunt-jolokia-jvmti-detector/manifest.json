@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects exposed Jolokia endpoints, JVM DiagnosticCommand MBeans, jvmtiAgentLoad primitives, and Spring Boot Actuator with JMX indicators — pre-auth RCE critical alerts",
+  "id": "hunt-jolokia-jvmti-detector",
+  "name": "Jolokia / JVMTI MBean Detector",
+  "version": "1.0.0"
+}

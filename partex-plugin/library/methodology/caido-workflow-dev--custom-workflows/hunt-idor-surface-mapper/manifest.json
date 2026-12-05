@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Maps IDOR attack surface by detecting resource identifiers in API paths, query parameters, and JSON responses",
+  "id": "hunt-idor-surface-mapper",
+  "name": "IDOR Surface Mapper",
+  "version": "1.0.0"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Detects account takeover signals including leaked auth tokens, weak session cookies, CSRF on auth actions, reset parameter pollution, host header reflection on reset flows, and invitation flow abuse",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Account Takeover Surface\n * ID: hunt-account-takeover-surface\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/account-takeover/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (\n    contentType.includes('image/') ||\n    contentType.includes('font/') ||\n    contentType.includes('audio/') ||\n    contentType.includes('video/') ||\n    contentType.includes('application/octet-stream') ||\n    contentType.includes('application/zip') ||\n    contentType.includes('application/pdf')\n  ) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const reqBody = request.getBody()?.toText() ?? '';\n  const pathLower = path.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: Token leaked in response body ---\n  if (respBody.length > 0 && (contentType.includes('json') || contentType.includes('html'))) {\n    const tokenFields = [\n      'reset_token', 'resetToken', 'passwordResetToken', 'password_reset_token',\n      'verification_token', 'verificationToken', 'email_token', 'emailToken',\n      'otp_code', 'otpCode', 'verificationCode', 'verification_code',\n      'resetCode', 'reset_code', 'confirmationToken', 'confirmation_token',\n      'magic_link_token', 'magicLinkToken', 'invite_token', 'inviteToken'\n    ];\n    const foundTokens = [];\n    for (const field of tokenFields) {\n      const regex = new RegExp(`\"${field}\"\\\\s*:\\\\s*\"[^\"]{4,}\"`, 'i');\n      if (regex.test(respBody)) {\n        foundTokens.push(field);\n      }\n    }\n    if (foundTokens.length > 0) {\n      findings.push({\n        title: `DETECT: Auth Token Leaked in Response`,\n        detail: `Token fields exposed: ${foundTokens.join(', ')}\\nSensitive authentication tokens in API responses can enable account takeover — check if these tokens are accessible to other users or via IDOR`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 2: API over-exposure of secrets ---\n  if (contentType.includes('json') && respBody.length > 0) {\n    const secretFields = [\n      'password_hash', 'passwordHash', 'hashed_password', 'hashedPassword',\n      'secret_key', 'secretKey', 'api_secret', 'apiSecret',\n      'private_key', 'privateKey', 'salt', 'password_salt',\n      'totp_secret', 'totpSecret', 'recovery_codes', 'recoveryCodes'\n    ];\n    const foundSecrets = [];\n    for (const field of secretFields) {\n      if (respBody.includes(`\"${field}\"`)) {\n        foundSecrets.push(field);\n      }\n    }\n    if (foundSecrets.length > 0) {\n      findings.push({\n        title: 'DETECT: Secret/Hash Fields Exposed in API Response',\n        detail: `Secret fields: ${foundSecrets.join(', ')}\\nCritical authentication material exposed in response — password hashes can be cracked offline, API secrets enable direct impersonation`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 3: Host header reflection on reset flows ---\n  const resetPaths = ['/reset', '/forgot', '/recover', '/password-reset', '/forgot-password', '/account/reset'];\n  const isResetPath = resetPaths.some(p => pathLower.includes(p));\n  if (isResetPath && respBody.length > 0) {\n    const xfh = reqHeaders['x-forwarded-host']?.[0];\n    if (xfh && respBody.includes(xfh)) {\n      findings.push({\n        title: 'DETECT: Host Header Reflected in Password Reset',\n        detail: `X-Forwarded-Host: ${xfh}\\nReflected in response body on reset path: ${path}\\nHost header injection on password reset flows can redirect reset links to attacker-controlled domains`,\n        confidence: 'High',\n      });\n    }\n    // Also check if Host header value appears in links\n    const hostHeader = reqHeaders['host']?.[0] ?? host;\n    const linkRegex = /https?:\\/\\/[^\"'\\s<>]+(?:reset|token|verify)[^\"'\\s<>]*/gi;\n    const links = respBody.match(linkRegex) ?? [];\n    for (const link of links.slice(0, 5)) {\n      if (link.includes(hostHeader)) {\n        // This is expected — but flag if we see a different host\n        break;\n      }\n    }\n  }\n\n  // --- Detection 4: Weak session cookie flags on auth paths ---\n  const authPaths = ['/login', '/signin', '/sign-in', '/auth', '/session', '/token', '/oauth', '/sso'];\n  const isAuthPath = authPaths.some(p => pathLower.includes(p));\n  if (isAuthPath && code >= 200 && code < 400) {\n    const setCookies = respHeaders['set-cookie'] ?? [];\n    const authCookieNames = /session|auth|token|jwt|sid|access|refresh|remember/i;\n    for (const cookie of setCookies) {\n      const cookieName = cookie.split('=')[0]?.trim() ?? '';\n      if (authCookieNames.test(cookieName)) {\n        const cookieLower = cookie.toLowerCase();\n        const issues = [];\n        if (!cookieLower.includes('secure')) issues.push('missing Secure flag');\n        if (!cookieLower.includes('httponly')) issues.push('missing HttpOnly flag');\n        if (!cookieLower.includes('samesite')) issues.push('missing SameSite attribute');\n        if (issues.length > 0) {\n          findings.push({\n            title: `DETECT: Weak Auth Cookie Flags (${cookieName})`,\n            detail: `Cookie: ${cookieName}\\nIssues: ${issues.join(', ')}\\nPath: ${path}\\nWeak cookie flags on authentication cookies increase risk of session hijacking via XSS or CSRF`,\n            confidence: 'Medium',\n          });\n          break; // One finding per response\n        }\n      }\n    }\n  }\n\n  // --- Detection 5: CSRF missing on auth-sensitive actions ---\n  const csrfPaths = [\n    '/change-email', '/change-password', '/update-email', '/account/update',\n    '/account/delete', '/account/close', '/update-password', '/email/change',\n    '/password/change', '/profile/update', '/settings/security'\n  ];\n  const isCsrfPath = csrfPaths.some(p => pathLower.includes(p));\n  if (isCsrfPath && method === 'POST' && reqBody.length > 0) {\n    const hasCsrfToken = /csrf|_token|csrfmiddlewaretoken|authenticity_token|__RequestVerificationToken/i.test(reqBody);\n    const hasCsrfHeader = !!(reqHeaders['x-csrf-token']?.[0] || reqHeaders['x-xsrf-token']?.[0]);\n    if (!hasCsrfToken && !hasCsrfHeader) {\n      findings.push({\n        title: 'DETECT: CSRF Protection Missing on Auth Action',\n        detail: `Path: ${path}\\nMethod: POST\\nNo CSRF token found in request body or headers\\nAccount modification endpoint without CSRF protection may allow cross-site attacks to change email/password`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 6: Reset parameter pollution ---\n  if (isResetPath && method === 'POST' && reqBody.length > 0) {\n    // Check for duplicate email params\n    const emailMatches = reqBody.match(/\"email\"/gi) ?? [];\n    if (emailMatches.length > 1) {\n      findings.push({\n        title: 'DETECT: Duplicate Email in Password Reset Request',\n        detail: `Path: ${path}\\nMultiple \"email\" fields detected in request body\\nParameter pollution on reset endpoints can send reset tokens to attacker-controlled addresses`,\n        confidence: 'High',\n      });\n    }\n    // Check for cc/bcc injection\n    if (/cc[=:]|bcc[=:]|%0a|%0d/i.test(reqBody)) {\n      findings.push({\n        title: 'DETECT: Email Header Injection in Reset Request',\n        detail: `Path: ${path}\\nPotential CC/BCC injection or CRLF sequences in reset request body\\nEmail header injection can copy reset tokens to attacker mailboxes`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 7: Invitation/linking flows ---\n  const invitePaths = [\n    '/invite', '/invitation', '/join', '/team', '/link-account',\n    '/link', '/connect-account', '/merge-account', '/associate'\n  ];\n  const matchedInvite = invitePaths.filter(p => pathLower.includes(p));\n  if (matchedInvite.length > 0 && code >= 200 && code < 400) {\n    const hasToken = /token|invite_code|invitation_code|join_code/i.test(reqBody) ||\n                     /token|invite_code|invitation_code|join_code/i.test(request.getQuery() ?? '');\n    if (hasToken) {\n      findings.push({\n        title: 'DETECT: Invitation/Account Linking Flow',\n        detail: `Path: ${path}\\nMatched patterns: ${matchedInvite.join(', ')}\\nInvitation tokens detected in request\\nInvite/linking flows are ATO vectors — test token reuse, brute force, and whether expired tokens are still accepted`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-ato-surface:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test for account takeover by exploiting the identified weakness — token theft, CSRF on auth actions, or host header poisoning\\nSkill: ~/.claude/skills/account-takeover/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Account Takeover Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(login|signin|sign-in|auth|register|signup|forgot|reset|recover|password|change-password|invite|invitation|link-account|connect)\" OR resp.raw.regex:\"(?i)(reset_token|passwordResetToken|verificationCode|verification_token|otp_code)\" OR resp.raw.regex:\"(?i)Set-Cookie:.*(?:session|auth|token|sid)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "36f5c02f-037c-45b7-ad8f-6ae728ddb90c",
+  "kind": "passive",
+  "name": "Account Takeover Surface"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects cross-site leak vectors including missing COOP headers, CORS wildcard without cache control, iFrame-resizer library, frameable state-dependent endpoints, and timing oracle candidates",
+  "id": "hunt-cross-site-leak-surface",
+  "name": "Cross-Site Leak Surface",
+  "version": "1.0.0"
+}

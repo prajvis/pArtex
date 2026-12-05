@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects database error messages in responses indicating SQL injection: MySQL, MSSQL, Oracle, PostgreSQL, SQLite, DB2, BigQuery, Hibernate",
+  "id": "hunt-sql-error-detector",
+  "name": "SQL Error Detector",
+  "version": "1.0.0"
+}

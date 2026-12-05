@@ -1,0 +1,8 @@
+{
+  "author": { "name": "OpenHunt" },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects query and POST parameter values reflected verbatim in HTML responses for XSS follow-up",
+  "id": "hunt-reflected-params",
+  "name": "Reflected Parameter Detector",
+  "version": "1.0.0"
+}

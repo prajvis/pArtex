@@ -1,0 +1,185 @@
+{
+  "description": "Detects Google ProtoJSON parser error responses that leak request field schemas via 'Invalid value at field (TYPE_X), N' patterns",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Google ProtoJSON Error Oracle Leak\n * ID: hunt-google-protojson-error-oracle\n * Category: Information Disclosure\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: skills/google-protobuf/\n * Community overlap: none\n *\n * Detects Google ProtoJSON parser error responses that leak field schema\n * information via \"Invalid value at '<field>' (TYPE_<X>), <index>\" patterns.\n * These responses come \"for free\" — any time the JS frontend or a probe\n * sends a malformed body to a ProtoJSON endpoint, the server returns the\n * full top-level field schema. This is the foundation of the YouTube\n * creator-emails ($20k) and many other Google PII bugs.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const binaryTypes = ['image/', 'font/', 'audio/', 'video/', 'application/octet-stream', 'application/zip', 'application/pdf'];\n  if (binaryTypes.some(t => contentType.includes(t))) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Only fire on Google API hosts to keep noise low\n  const isGoogleHost = /\\.(googleapis|google|youtube|gmail|android|chromium|withgoogle|googleusercontent|clients6\\.google)\\.com$/i.test(host)\n    || /\\.googleadservices\\.com$/i.test(host)\n    || /\\.doubleclick\\.net$/i.test(host);\n  if (!isGoogleHost) return;\n\n  // Match the canonical ProtoJSON error pattern; tolerate single or double quotes around the field name\n  const fieldRegex = /Invalid value at\\s+['\"]([^'\"\\n]+)['\"]\\s*\\(([^)]+)\\)(?:\\s*,\\s*(\\d+))?/g;\n  const fields = [];\n  let m;\n  while ((m = fieldRegex.exec(respBody)) !== null) {\n    fields.push({\n      name: m[1],\n      type: m[2],\n      index: m[3] ? parseInt(m[3], 10) : null,\n    });\n    if (fields.length > 200) break; // sanity cap\n  }\n\n  if (fields.length === 0) return;\n\n  // Extract any nested message type references for cross-reference hints\n  const nestedTypes = [];\n  const nestedRegex = /type\\.googleapis\\.com\\/([A-Za-z0-9_.]+)/g;\n  let nm;\n  while ((nm = nestedRegex.exec(respBody)) !== null) {\n    if (!nestedTypes.includes(nm[1])) nestedTypes.push(nm[1]);\n    if (nestedTypes.length > 50) break;\n  }\n\n  // Detect oneof leakage\n  const oneofMatch = respBody.match(/cannot have multiple fields set in oneof\\s+['\"]([^'\"]+)['\"]/i);\n\n  // Build a compact summary for the finding description (limit length to keep findings readable)\n  const fieldSummary = fields.slice(0, 30).map(f => {\n    const idxStr = f.index !== null ? `#${f.index} ` : '';\n    return `  ${idxStr}${f.name}: ${f.type}`;\n  }).join('\\n') + (fields.length > 30 ? `\\n  ...and ${fields.length - 30} more` : '');\n\n  const nestedSummary = nestedTypes.length > 0\n    ? '\\nNested message types referenced:\\n' + nestedTypes.slice(0, 10).map(t => `  - ${t}`).join('\\n') + (nestedTypes.length > 10 ? `\\n  ...and ${nestedTypes.length - 10} more` : '')\n    : '';\n\n  const oneofSummary = oneofMatch ? `\\noneof group leaked: \"${oneofMatch[1]}\"` : '';\n\n  const dedupeKey = `detect:hunt-google-protojson-error-oracle:${host}:${path}`;\n  const exists = await sdk.findings.exists({ dedupeKey });\n  if (exists) return;\n\n  await sdk.findings.create({\n    title: `DETECT: Google ProtoJSON Schema Leak (${fields.length} field${fields.length === 1 ? '' : 's'})`,\n    description: [\n      `Host: ${host}`,\n      `Path: ${path}`,\n      `Confidence: High`,\n      `Google ProtoJSON parser leaked top-level field schema in error response.`,\n      `Each \"Invalid value at '<field>' (TYPE_<X>), <N>\" line reveals a proto field name, type, and index.`,\n      ``,\n      `Fields leaked (${fields.length} total):`,\n      fieldSummary,\n      nestedSummary,\n      oneofSummary,\n      ``,\n      `Next step: probe the endpoint with [1,2,...,30] (or [true,...]) ProtoJSON body to map`,\n      `the full schema, then look for hidden boolean parameters (includeSuspended, includeRedacted,`,\n      `internalView, etc.) that flip privacy redaction.`,\n      `Use req2proto for automated recursive recovery: https://github.com/ddd/req2proto`,\n      `Skill: ~/.claude/skills/google-protobuf/`,\n    ].join('\\n'),\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Google ProtoJSON Error Oracle Leak",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "id": 5,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"Invalid value at\" AND resp.raw.cont:\"(TYPE_\"",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Matches HTTPQL",
+        "version": "0.1.0"
+      }
+    ]
+  },
+  "id": "d8fa47fe-b0b6-4c0f-816b-0290326de27c",
+  "kind": "passive",
+  "name": "Google ProtoJSON Error Oracle Leak"
+}

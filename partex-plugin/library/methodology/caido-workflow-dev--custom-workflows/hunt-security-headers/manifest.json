@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects missing security headers on HTML responses including CSP, X-Content-Type-Options, Referrer-Policy, and Permissions-Policy",
+  "id": "hunt-security-headers",
+  "name": "Security Headers Analyzer",
+  "version": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects passwords, secrets, private keys, database connection strings, AWS credentials, password hashes, and other sensitive data in HTTP response bodies",
+  "id": "hunt-password-credential-response",
+  "name": "Password / Credential in Response",
+  "version": "1.0.0"
+}

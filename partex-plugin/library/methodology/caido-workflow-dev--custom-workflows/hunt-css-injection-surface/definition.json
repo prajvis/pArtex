@@ -1,0 +1,185 @@
+{
+  "description": "Detects CSS injection indicators including style context reflection, @import callbacks, CSS exfiltration patterns, PDF generator endpoints, style-permissive CSP, and theme customization endpoints",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: CSS Injection Surface\n * ID: hunt-css-injection-surface\n * Category: XSS & Client-Side\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/css-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod().toUpperCase();\n  const query = request.getQuery() ?? '';\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Skip binary responses\n  if (/^(image|audio|video|font)\\//i.test(respContentType)) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const respBodyLower = respBody.toLowerCase();\n  const isHtml = respContentType.includes('text/html');\n  const isJs = respContentType.includes('javascript');\n  const pathLower = path.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: CSS style context reflection ---\n  if (isHtml && query) {\n    const styleParamNames = ['color', 'theme', 'font', 'background', 'style', 'css'];\n    const queryParams = new URLSearchParams(query);\n    const matchedParams = styleParamNames.filter(p => queryParams.has(p));\n    if (matchedParams.length > 0) {\n      const hasStyleContext = respBodyLower.includes('<style') || respBodyLower.includes('style=');\n      if (hasStyleContext) {\n        findings.push({\n          title: `DETECT: CSS Injection — Style Context Reflection (${matchedParams.join(', ')})`,\n          detail: `Query params with style-related names: ${matchedParams.join(', ')}\\nResponse contains <style> or style= attributes\\nIf parameter values are reflected into CSS context, injection is possible`,\n          confidence: 'Medium',\n          slug: 'style-context',\n        });\n      }\n    }\n  }\n\n  // --- Detection 2: CSS @import url() callbacks ---\n  if (respBody && (isHtml || isJs || respContentType.includes('text/css'))) {\n    const importPattern = /@import\\s+url\\s*\\(/i;\n    if (importPattern.test(respBody)) {\n      findings.push({\n        title: 'DETECT: CSS Injection — @import url() in Response',\n        detail: `Response contains @import url() directive\\nIf user input can influence the imported URL, it enables CSS-based data exfiltration and SSRF`,\n        confidence: 'Medium',\n        slug: 'import-url',\n      });\n    }\n  }\n\n  // --- Detection 3: CSS exfiltration patterns ---\n  if (respBody) {\n    if (respBodyLower.includes('input[value^=') && respBodyLower.includes('url(')) {\n      findings.push({\n        title: 'DETECT: CSS Injection — Data Exfiltration Pattern',\n        detail: `Response contains input[value^=...] combined with url()\\nThis is a known CSS-based data exfiltration technique that leaks input values character-by-character via background requests`,\n        confidence: 'High',\n        slug: 'css-exfiltration',\n      });\n    }\n  }\n\n  // --- Detection 4: PDF generator endpoints (CSS-based SSRF candidate) ---\n  const pdfPaths = /\\/(pdf|export|report|generate|render|print)(\\/|$|\\?)/i;\n  if (method === 'POST' && pdfPaths.test(path)) {\n    findings.push({\n      title: 'DETECT: CSS Injection — PDF Generator Endpoint (SSRF via CSS)',\n      detail: `POST to PDF/export path: ${path}\\nPDF generators that process HTML+CSS are vulnerable to SSRF via @import url(), background: url(), and @font-face src`,\n      confidence: 'Medium',\n      slug: 'pdf-css-ssrf',\n    });\n  }\n\n  // --- Detection 5: Style-permissive CSP ---\n  const csp = respHeaders['content-security-policy']?.[0] ?? '';\n  if (csp) {\n    const hasScriptSrc = csp.includes('script-src');\n    const hasStyleSrc = csp.includes('style-src');\n    const styleUnsafeInline = /style-src[^;]*unsafe-inline/i.test(csp);\n    if (hasScriptSrc && (!hasStyleSrc || styleUnsafeInline)) {\n      findings.push({\n        title: 'DETECT: CSS Injection — Style-Permissive CSP',\n        detail: `CSP: ${csp.substring(0, 200)}\\n${!hasStyleSrc ? 'No style-src directive — defaults to default-src but CSS injection may still be possible' : 'style-src allows unsafe-inline'}\\nCSP blocks script execution but permits inline styles — CSS injection can still exfiltrate data`,\n        confidence: 'Medium',\n        slug: 'permissive-csp',\n      });\n    }\n  }\n\n  // --- Detection 6: Theme customization endpoints ---\n  if (method === 'POST') {\n    const reqBodyText = (request.getBody()?.toText() ?? '').toLowerCase();\n    const themeFields = ['color', 'theme', 'font', 'background', 'border', 'css', 'style'];\n    const matchedFields = themeFields.filter(f =>\n      reqBodyText.includes(f + '=') || reqBodyText.includes('\"' + f + '\"')\n    );\n    if (matchedFields.length > 0) {\n      findings.push({\n        title: `DETECT: CSS Injection — Theme Customization Endpoint (${matchedFields.join(', ')})`,\n        detail: `POST with style/theme fields: ${matchedFields.join(', ')}\\nTheme customization endpoints that accept CSS values may allow injection of arbitrary CSS including data exfiltration payloads`,\n        confidence: 'Medium',\n        slug: 'theme-endpoint',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-css-injection-surface:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Inject CSS payloads (attribute selectors, @import, background url()) to confirm injection and test data exfiltration\\nSkill: ~/.claude/skills/css-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "CSS Injection Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "(resp.raw.cont:\"text/html\" AND (resp.raw.cont:\"<style\" OR resp.raw.cont:\"style=\")) OR req.raw.regex:\"(?i)(color|theme|font|background|style|css)=\" OR resp.raw.cont:\"@import\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "35f5dd79-ee64-44f6-b09a-bbccecddc0cc",
+  "kind": "passive",
+  "name": "CSS Injection Surface"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Detects zip slip attack surface including archive upload endpoints, plugin/import features, extraction error disclosure, archive files with traversal indicators, and successful archive extraction",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Zip Slip Surface\n * ID: hunt-zip-slip-surface\n * Category: File Handling\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/zip-slip/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respBody = response.getBody()?.toText() ?? '';\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  const findings = [];\n\n  const isMultipart = reqContentType.includes('multipart/form-data');\n  const archiveExts = /filename=\"[^\"]*\\.(zip|tar|tar\\.gz|tgz|jar|war|apk|7z|rar)\"/i;\n  const hasArchiveUpload = isMultipart && archiveExts.test(reqBody);\n\n  // --- Detection 1: Archive upload endpoints ---\n  if (hasArchiveUpload) {\n    const filenameMatch = reqBody.match(/filename=\"([^\"]+)\"/i);\n    const uploadedFilename = filenameMatch ? filenameMatch[1] : '(unknown)';\n    findings.push({\n      title: 'DETECT: Archive Upload Endpoint',\n      detail: `Archive file uploaded: ${uploadedFilename}\\nMultipart upload with archive extension detected\\nTest with crafted archive containing entries with ../ path traversal to write outside extraction directory`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 2: Plugin/import features ---\n  const importPaths = /\\/(import|upload|install|deploy|restore|backup|plugin|extension|theme|component|template|package|module|addon|bundle|firmware|update)(s)?(\\/|$|\\?)/i;\n  if (importPaths.test(path) && (method === 'POST' || method === 'PUT')) {\n    findings.push({\n      title: 'DETECT: Plugin/Import Upload Path',\n      detail: `Import/install path detected: ${path}\\nMethod: ${method}\\nPlugin and import endpoints commonly accept archive files for extraction\\nTest with archive upload containing traversal entries`,\n      confidence: 'Low',\n    });\n  }\n\n  // --- Detection 3: Extraction error disclosure ---\n  if (respBody) {\n    const extractionPatterns = [\n      { re: /\\bextract(?:ing|ion|ed)?\\b/i, label: 'extract' },\n      { re: /\\bunzip(?:ping|ped)?\\b/i, label: 'unzip' },\n      { re: /\\binflat(?:e|ing|ed)\\b/i, label: 'inflate' },\n      { re: /\\bdecompress(?:ing|ed|ion)?\\b/i, label: 'decompress' },\n      { re: /\\bZipArchive\\b/, label: 'ZipArchive (PHP)' },\n      { re: /\\btarfile\\b/, label: 'tarfile (Python)' },\n      { re: /\\bZipInputStream\\b/, label: 'ZipInputStream (Java)' },\n      { re: /extraction\\s+failed/i, label: 'extraction failed error' },\n      { re: /\\bArchive::(?:Zip|Tar)\\b/, label: 'Archive library' },\n      { re: /\\bruntime\\s+error.*(?:zip|tar|extract)/i, label: 'runtime error with archive reference' },\n    ];\n\n    const matched = [];\n    for (const { re, label } of extractionPatterns) {\n      if (re.test(respBody)) {\n        matched.push(label);\n      }\n    }\n\n    if (matched.length > 0) {\n      findings.push({\n        title: 'DETECT: Archive Extraction Disclosure',\n        detail: `Archive processing indicators in response body:\\n${matched.map(m => '- ' + m).join('\\n')}\\nServer performs archive extraction — test for zip slip by uploading crafted archive with ../ entries`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 4: Archive with traversal sequences ---\n  if (hasArchiveUpload) {\n    const hasTraversal = /(\\.\\.\\/)|(\\.\\.\\\\)|(%2e%2e%2f)|(%2e%2e%5c)|(%2e%2e\\/)/i.test(reqBody);\n    if (hasTraversal) {\n      findings.push({\n        title: 'DETECT: Archive Upload with Traversal Sequences',\n        detail: `Archive upload contains path traversal sequences (../ or encoded variants)\\nThis may indicate an active zip slip exploitation attempt or test\\nCheck if the server extracts archive contents without sanitizing entry paths`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 5: Successful archive extraction ---\n  if (hasArchiveUpload && code >= 200 && code < 300) {\n    const successIndicators = /\\b(success|extracted|uploaded|completed|processed|installed|imported|deployed)\\b/i;\n    if (successIndicators.test(respBody)) {\n      const matchedWord = respBody.match(successIndicators)?.[0] ?? '';\n      findings.push({\n        title: 'DETECT: Successful Archive Extraction',\n        detail: `Archive upload returned ${code} with success indicator: \"${matchedWord}\"\\nServer appears to accept and process archive files\\nHigh-value zip slip target — test with crafted archive containing traversal entries like ../../etc/cron.d/shell`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-zip-slip-surface:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Create a malicious archive with entries containing ../ path traversal and upload to test for zip slip\\nSkill: ~/.claude/skills/zip-slip/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Zip Slip Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "(req.raw.cont:\"multipart/form-data\" AND req.raw.regex:\"filename=.*\\\\.(zip|tar|jar|war|7z|rar)\") OR resp.raw.regex:\"(?i)(extract|unzip|inflate|decompress|ZipArchive|tarfile)\" OR req.path.regex:\"(?i)/(import|upload|install|deploy|restore|backup|plugin|extension)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "1cb6a199-2ed7-4119-80a1-693e0c8d1873",
+  "kind": "passive",
+  "name": "Zip Slip Surface"
+}

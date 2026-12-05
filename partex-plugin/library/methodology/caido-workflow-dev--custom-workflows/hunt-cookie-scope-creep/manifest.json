@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects non-session cookies with overly broad domain scope and credential storage in localStorage/sessionStorage. Session cookie checks are handled by hunt-session-cookie-analyzer.",
+  "id": "hunt-cookie-scope-creep",
+  "name": "Cookie Scope Creep Detector",
+  "version": "1.0.0"
+}

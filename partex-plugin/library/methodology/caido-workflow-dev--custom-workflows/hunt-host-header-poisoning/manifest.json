@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects when the Host header or X-Forwarded-Host value is reflected in response body in exploitable contexts like href, src, canonical, og:url, or password reset links",
+  "id": "hunt-host-header-poisoning",
+  "name": "Host Header Poisoning Reflection",
+  "version": "1.0.0"
+}

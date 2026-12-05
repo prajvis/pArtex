@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Automatically renews expired authentication tokens (Bearer, session cookie, JWT, custom header) before requests are sent, keeping Replay sessions alive without manual token updates",
+  "id": "hunt-auto-auth-renewal",
+  "name": "Auto Auth Renewal",
+  "version": "1.0.0"
+}

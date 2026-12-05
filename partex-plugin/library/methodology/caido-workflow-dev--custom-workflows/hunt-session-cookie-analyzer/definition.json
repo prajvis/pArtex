@@ -1,0 +1,185 @@
+{
+  "description": "Analyzes Set-Cookie headers for missing Secure/HttpOnly flags, wildcard domains, long expiry, non-root paths, SameSite=None without Secure, and sensitive cookie names",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Session Cookie Analyzer\n * ID: hunt-session-cookie-analyzer\n * Category: Authentication / Session Management\n * Colour: #a855f7\n * Dedup: per-host-cookieName\n * Skill refs: ~/.claude/skills/cookie-security/\n * Community overlap: SameSiteFinder (catalogs SameSite values), Cookie Reflection (detects cookie value in body)\n *   This workflow covers: missing Secure, missing HttpOnly, wildcard domain, long expiry, non-root path, sensitive cookie names, SameSite=None w/o Secure\n */\n/**\n * Tracking / analytics cookie names — exclude from cookie-flag checks to suppress\n * false positives. These cookies are 3rd-party telemetry and not session/auth surface,\n * so flagging their Secure / SameSite / Domain attributes adds noise without signal.\n * Keep this list in sync across hunt-cookie-scope-creep, hunt-session-cookie-analyzer,\n * hunt-http2-connection-surface, hunt-cryptographic-exploitation-surface.\n */\nconst TRACKING_COOKIE_RE = /^(?:_ga(?:_[A-Z0-9]+)?|_gid|_gat(?:_.+)?|_gcl_(?:au|aw|dc|gb|ha)|AMP_TOKEN|__gads|__gpi|__gpi_optout|test_cookie|_dc_gtm_[A-Za-z0-9_-]+|__utm[a-z_]*|_fbp|_fbc|fr|IDE|DSID|FLC|AID|TAID|NID|MUID|_clck|_clsk|ANONCHK|_uetsid|_uetvid|SRM_B|_uetmsclkid|_hjSessionUser_[A-Za-z0-9]+|_hjSession_[A-Za-z0-9]+|_hjid|_hjFirstSeen|_hjAbsoluteSessionInProgress|_hjIncludedInSample|_hjTLDTest|_hjSessionRejected|bcookie|bscookie|lidc|UserMatchHistory|AnalyticsSyncHistory|li_(?:gc|mc|sugr|alerts)|personalization_id|guest_id|_twitter_sess|_pin_unauth|_pinterest_sess|_pinterest_cm|ttwid|_ttp|_tt_enable_cookie|__cf_bm|__cfduid|__cfwaitingroom|_pk_(?:id|ses|ref|cvar|hsr)\\.[A-Za-z0-9._]+|_ym_(?:uid|d|isad|visorc(?:_[a-z0-9]+)?|metrika_enabled)|yabs-sid|ajs_anonymous_id|ajs_user_id|ajs_group_id|mp_[a-f0-9]+_mixpanel|optimizelyEndUserId|optimizelyBuckets|optimizelyPendingLogEvents|amplitude_id(?:_[a-z0-9_]+)?|AMP_[A-Z0-9_]+|_ce\\.(?:s|gtldge|irv|clock_event|clock_data)|intercom-(?:id|session|device-id)-[A-Za-z0-9]+|s_(?:cc|sq|vi|fid|nr|ppv)|__hssc|__hssrc|__hstc|hubspotutk|__qca|_scor_uid|tk_(?:ai|qs|lr|or|r3d))$/i;\n\nfunction isTrackingCookie(name) {\n  return TRACKING_COOKIE_RE.test(name);\n}\n\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const tls = request.getTls();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const setCookies = respHeaders['set-cookie'] ?? [];\n  if (setCookies.length === 0) return;\n\n  // Session-like cookie name patterns\n  const sessionNameRe = /^(PHPSESSID|JSESSIONID|ASP\\.NET_SessionId|connect\\.sid|rack\\.session|_session|session_id|session|token|access_token|admin_session|superuser_token|auth_token|sid|ssid|csrf_token|_csrf|XSRF-TOKEN)$/i;\n\n  // Sensitive role cookie names (use looser boundary since _ is a word char)\n  const sensitiveNameRe = /(admin|superuser|root|staff|moderator|privilege|sudo)/i;\n\n  const findings = [];\n\n  for (const rawCookie of setCookies) {\n    // Parse cookie name\n    const nameMatch = rawCookie.match(/^([^=]+)=/);\n    if (!nameMatch) continue;\n    const cookieName = nameMatch[1].trim();\n\n    // Skip third-party tracking/analytics cookies — not session/auth surface\n    if (isTrackingCookie(cookieName)) continue;\n\n    const lowerCookie = rawCookie.toLowerCase();\n    const hasSecure = /;\\s*secure\\b/i.test(rawCookie);\n    const hasHttpOnly = /;\\s*httponly\\b/i.test(rawCookie);\n    const sameSiteMatch = rawCookie.match(/;\\s*samesite=(\\w+)/i);\n    const sameSiteValue = sameSiteMatch ? sameSiteMatch[1].toLowerCase() : null;\n    const domainMatch = rawCookie.match(/;\\s*domain=([^;]+)/i);\n    const pathMatch = rawCookie.match(/;\\s*path=([^;]+)/i);\n    const maxAgeMatch = rawCookie.match(/;\\s*max-age=(\\d+)/i);\n    const expiresMatch = rawCookie.match(/;\\s*expires=([^;]+)/i);\n\n    const isSessionCookie = sessionNameRe.test(cookieName);\n    const isSensitiveName = sensitiveNameRe.test(cookieName);\n\n    // Only analyze cookies that look session/auth related, or have sensitive names\n    // Also analyze any cookie with security issues\n    const isInteresting = isSessionCookie || isSensitiveName;\n\n    // --- Check 1: Missing Secure flag on HTTPS ---\n    if (tls && !hasSecure && isInteresting) {\n      findings.push({\n        slug: 'no-secure',\n        cookieName,\n        title: 'DETECT: Session Cookie Missing Secure Flag',\n        detail: `Cookie \"${cookieName}\" set over HTTPS without Secure flag\\nThe cookie will be sent over plain HTTP connections, exposing it to network interception\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n      });\n    }\n\n    // --- Check 2: Missing HttpOnly flag ---\n    if (!hasHttpOnly && isInteresting) {\n      findings.push({\n        slug: 'no-httponly',\n        cookieName,\n        title: 'DETECT: Session Cookie Missing HttpOnly',\n        detail: `Cookie \"${cookieName}\" missing HttpOnly flag\\nAccessible via JavaScript (document.cookie) — XSS can exfiltrate this cookie\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n      });\n    }\n\n    // --- Check 3: SameSite=None without Secure ---\n    if (sameSiteValue === 'none' && !hasSecure) {\n      findings.push({\n        slug: 'samesite-none-no-secure',\n        cookieName,\n        title: 'DETECT: SameSite=None Without Secure',\n        detail: `Cookie \"${cookieName}\" has SameSite=None without Secure attribute\\nModern browsers reject this combination, but older browsers may send the cookie cross-site without HTTPS\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n      });\n    }\n\n    // --- Check 4: SameSite absent entirely (on session cookies) ---\n    if (sameSiteValue === null && isSessionCookie) {\n      findings.push({\n        slug: 'no-samesite',\n        cookieName,\n        title: 'DETECT: Session Cookie Missing SameSite',\n        detail: `Session cookie \"${cookieName}\" has no SameSite attribute\\nBrowser defaults to Lax, but explicit SameSite=Strict or Lax is recommended\\nOlder browsers default to None, enabling CSRF\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n      });\n    }\n\n    // --- Check 5: Wildcard domain ---\n    if (domainMatch) {\n      const domain = domainMatch[1].trim();\n      if (domain.startsWith('.')) {\n        findings.push({\n          slug: 'wildcard-domain',\n          cookieName,\n          title: 'DETECT: Cookie Wildcard Domain',\n          detail: `Cookie \"${cookieName}\" scoped to wildcard domain: ${domain}\\nAll subdomains of ${domain} receive this cookie — a compromised sibling subdomain can steal/manipulate it\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n        });\n      }\n    }\n\n    // --- Check 6: Very long expiry (>30 days) ---\n    let expiryDays = null;\n    if (maxAgeMatch) {\n      const maxAgeSec = parseInt(maxAgeMatch[1], 10);\n      expiryDays = maxAgeSec / 86400;\n    } else if (expiresMatch) {\n      try {\n        const expiresDate = new Date(expiresMatch[1].trim());\n        const now = new Date();\n        expiryDays = (expiresDate.getTime() - now.getTime()) / (1000 * 86400);\n      } catch { /* ignore parse errors */ }\n    }\n\n    if (expiryDays !== null && expiryDays > 30 && isInteresting) {\n      findings.push({\n        slug: 'long-expiry',\n        cookieName,\n        title: 'DETECT: Session Cookie Long Expiry',\n        detail: `Cookie \"${cookieName}\" expires in ~${Math.round(expiryDays)} days (>30 days)\\nLong-lived session cookies increase the window for stolen session replay\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n      });\n    }\n\n    // --- Check 7: Non-root path ---\n    if (pathMatch && isSessionCookie) {\n      const cookiePath = pathMatch[1].trim();\n      if (cookiePath !== '/') {\n        findings.push({\n          slug: 'non-root-path',\n          cookieName,\n          title: 'DETECT: Session Cookie Non-Root Path',\n          detail: `Session cookie \"${cookieName}\" scoped to path: ${cookiePath}\\nPath-scoped cookies may not protect all application routes, or may leak to unintended path hierarchies\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n        });\n      }\n    }\n\n    // --- Check 8: Sensitive role cookie names ---\n    if (isSensitiveName && !isSessionCookie) {\n      findings.push({\n        slug: 'sensitive-name',\n        cookieName,\n        title: 'DETECT: Sensitive Cookie Name',\n        detail: `Cookie name \"${cookieName}\" suggests elevated privilege or role\\nInvestigate: can this cookie value be manipulated to escalate privileges?\\nSet-Cookie: ${rawCookie.substring(0, 200)}`,\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-session-cookie-analyzer:${host}:${f.cookieName}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nNext step: Verify cookie security attributes, test for session fixation, and check cross-site request behavior\\nSkill: ~/.claude/skills/cookie-security/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Session Cookie Analyzer",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"Set-Cookie\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "f47d6217-49c0-4bc7-a56a-8eba06b2139a",
+  "kind": "passive",
+  "name": "Session Cookie Analyzer"
+}

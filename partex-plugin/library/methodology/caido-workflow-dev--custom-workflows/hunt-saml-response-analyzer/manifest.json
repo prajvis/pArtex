@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Analyzes SAML responses for signature issues, unsigned assertions, parser fingerprints, metadata exposure, and XML injection vectors",
+  "id": "hunt-saml-response-analyzer",
+  "name": "SAML Response Analyzer",
+  "version": "1.0.0"
+}

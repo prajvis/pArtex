@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CapsolverTaskRequest",
+  "description": "JSON Schema for capsolver.com createTask payloads. Mirrors https://docs.capsolver.com/en/guide/api-server/ — kept narrow to the task types supported by openhunt captcha solve Phase 1.",
+  "type": "object",
+  "required": ["clientKey", "task"],
+  "properties": {
+    "clientKey": { "type": "string", "minLength": 1, "description": "capsolver API key" },
+    "appId": { "type": "string", "description": "Optional partner/app id" },
+    "task": {
+      "oneOf": [
+        { "$ref": "#/$defs/ReCaptchaV2TaskProxyLess" },
+        { "$ref": "#/$defs/ReCaptchaV3TaskProxyLess" },
+        { "$ref": "#/$defs/AntiTurnstileTaskProxyLess" },
+        { "$ref": "#/$defs/AntiCloudflareTask" },
+        { "$ref": "#/$defs/AntiAwsWafTaskProxyLess" }
+      ]
+    }
+  },
+  "$defs": {
+    "ReCaptchaV2TaskProxyLess": {
+      "type": "object",
+      "required": ["type", "websiteURL", "websiteKey"],
+      "properties": {
+        "type": { "const": "ReCaptchaV2TaskProxyLess" },
+        "websiteURL": { "type": "string", "format": "uri" },
+        "websiteKey": { "type": "string", "minLength": 1 },
+        "isInvisible": { "type": "boolean" },
+        "userAgent": { "type": "string" }
+      }
+    },
+    "ReCaptchaV3TaskProxyLess": {
+      "type": "object",
+      "required": ["type", "websiteURL", "websiteKey", "pageAction"],
+      "properties": {
+        "type": { "const": "ReCaptchaV3TaskProxyLess" },
+        "websiteURL": { "type": "string", "format": "uri" },
+        "websiteKey": { "type": "string", "minLength": 1 },
+        "pageAction": { "type": "string", "minLength": 1 },
+        "minScore": { "type": "number", "minimum": 0.1, "maximum": 0.9, "default": 0.7 },
+        "userAgent": { "type": "string" }
+      }
+    },
+    "AntiTurnstileTaskProxyLess": {
+      "type": "object",
+      "required": ["type", "websiteURL", "websiteKey"],
+      "properties": {
+        "type": { "const": "AntiTurnstileTaskProxyLess" },
+        "websiteURL": { "type": "string", "format": "uri" },
+        "websiteKey": { "type": "string", "minLength": 1 },
+        "metadata": {
+          "type": "object",
+          "properties": {
+            "action": { "type": "string" },
+            "cdata":  { "type": "string" }
+          }
+        }
+      }
+    },
+    "AntiCloudflareTask": {
+      "type": "object",
+      "required": ["type", "websiteURL"],
+      "properties": {
+        "type": { "const": "AntiCloudflareTask" },
+        "websiteURL": { "type": "string", "format": "uri" },
+        "proxy": { "type": "string" }
+      }
+    },
+    "AntiAwsWafTaskProxyLess": {
+      "type": "object",
+      "required": ["type", "websiteURL", "awsKey"],
+      "properties": {
+        "type": { "const": "AntiAwsWafTaskProxyLess" },
+        "websiteURL": { "type": "string", "format": "uri" },
+        "awsKey": { "type": "string", "minLength": 1 },
+        "awsIv":  { "type": "string" },
+        "awsContext": { "type": "string" },
+        "awsChallengeJS": { "type": "string", "format": "uri" }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects timing attack surface: endpoints with high roundtrip variance suggesting timing oracles, DNS rebinding indicators, and unusually slow responses indicating processing-heavy operations",
+  "id": "hunt-timing-attack-surface",
+  "name": "Timing Attack Surface",
+  "version": "1.0.0"
+}

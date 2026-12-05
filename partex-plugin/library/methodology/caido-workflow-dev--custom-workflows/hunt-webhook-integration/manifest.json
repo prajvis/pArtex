@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects webhook parameters, payment gateway references, and third-party service URLs indicating integration surface",
+  "id": "hunt-webhook-integration",
+  "name": "Third-Party / Webhook Integration Surface",
+  "version": "1.0.0"
+}

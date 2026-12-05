@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects server-side parameter pollution surface: internal parameter disclosure in errors, parameter echo anomalies, and SSPP probe patterns in requests",
+  "id": "hunt-sspp-surface",
+  "name": "Server-Side Parameter Pollution Surface",
+  "version": "1.0.0"
+}

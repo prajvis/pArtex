@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects Java, Python, Node.js, PHP, Go, Ruby, and .NET stack traces in HTTP responses",
+  "id": "hunt-stack-trace-detector",
+  "name": "Stack Trace Detector",
+  "version": "1.0.0"
+}

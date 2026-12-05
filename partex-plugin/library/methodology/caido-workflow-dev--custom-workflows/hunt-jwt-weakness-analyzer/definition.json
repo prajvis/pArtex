@@ -1,0 +1,185 @@
+{
+  "description": "Detects JWT tokens in headers and bodies, analyzes algorithm weaknesses, missing expiration, sensitive claims, key injection vectors, and known vulnerable patterns",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: JWT Weakness Analyzer\n * ID: hunt-jwt-weakness-analyzer\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host-path-slug\n * Skill refs: ~/.claude/skills/json-web-token/\n * Community overlap: none (no community workflows analyze JWT structure)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // JWT regex: eyJ base64url header . base64url payload . optional signature\n  // Two patterns: one with signature (\\b terminated), one with empty signature (trailing dot)\n  const jwtRe = /\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.(?:[A-Za-z0-9_-]+\\b|(?=[^A-Za-z0-9_-]|$))/g;\n\n  // Collect JWTs from request headers, response headers, and response body\n  const jwtSources = [];\n\n  // Authorization: Bearer <jwt>\n  const authHeader = reqHeaders['authorization']?.[0] ?? '';\n  if (authHeader) {\n    const m = authHeader.match(jwtRe);\n    if (m) m.forEach(t => jwtSources.push({ token: t, source: 'Authorization header' }));\n  }\n\n  // Cookie header in request\n  const cookieHeader = reqHeaders['cookie']?.[0] ?? '';\n  if (cookieHeader) {\n    const m = cookieHeader.match(jwtRe);\n    if (m) m.forEach(t => jwtSources.push({ token: t, source: 'Cookie header' }));\n  }\n\n  // AWS ALB x-amzn-oidc-data header\n  const albHeader = reqHeaders['x-amzn-oidc-data']?.[0] ?? respHeaders['x-amzn-oidc-data']?.[0] ?? '';\n  if (albHeader) {\n    const m = albHeader.match(jwtRe);\n    if (m) m.forEach(t => jwtSources.push({ token: t, source: 'x-amzn-oidc-data header (AWS ALB)' }));\n  }\n\n  // Response Set-Cookie headers\n  const setCookies = respHeaders['set-cookie'] ?? [];\n  for (const sc of setCookies) {\n    const m = sc.match(jwtRe);\n    if (m) m.forEach(t => jwtSources.push({ token: t, source: 'Set-Cookie header' }));\n  }\n\n  // Response body (only if likely contains JWT)\n  if (respBody.includes('eyJ')) {\n    const m = respBody.match(jwtRe);\n    if (m) {\n      // Limit to first 5 to avoid noise\n      const tokens = m.slice(0, 5);\n      tokens.forEach(t => jwtSources.push({ token: t, source: 'Response body' }));\n    }\n  }\n\n  // Deduplicate tokens\n  const seen = new Set();\n  const uniqueJwts = [];\n  for (const entry of jwtSources) {\n    if (!seen.has(entry.token)) {\n      seen.add(entry.token);\n      uniqueJwts.push(entry);\n    }\n  }\n\n  // Base64url decode helper (no padding required)\n  function b64uDecode(str) {\n    try {\n      const padded = str.replace(/-/g, '+').replace(/_/g, '/');\n      const pad = padded.length % 4;\n      const b64 = pad ? padded + '='.repeat(4 - pad) : padded;\n      return atob(b64);\n    } catch {\n      return null;\n    }\n  }\n\n  function safeParse(jsonStr) {\n    try { return JSON.parse(jsonStr); } catch { return null; }\n  }\n\n  for (const { token, source } of uniqueJwts) {\n    const parts = token.split('.');\n    const headerJson = b64uDecode(parts[0]);\n    const payloadJson = b64uDecode(parts[1]);\n    const header = safeParse(headerJson);\n    const payload = safeParse(payloadJson);\n\n    if (!header) continue; // Not a real JWT\n\n    const alg = (header.alg ?? '').toLowerCase();\n\n    // --- Check 1: alg:none or missing alg ---\n    if (alg === 'none' || alg === '' || !header.alg) {\n      findings.push({\n        slug: 'alg-none',\n        title: 'DETECT: JWT Algorithm None',\n        detail: `JWT with alg=\"${header.alg || 'missing'}\" found in ${source}\\nThis allows forging tokens without a signature\\nToken header: ${headerJson}`,\n      });\n    }\n\n    // --- Check 2: Empty signature (trailing dot pattern) ---\n    if (parts[2] === '' || parts[2] === undefined) {\n      findings.push({\n        slug: 'empty-sig',\n        title: 'DETECT: JWT Empty Signature',\n        detail: `JWT with empty signature found in ${source}\\nAlgorithm: ${header.alg || 'none'}\\nEmpty signatures bypass verification if alg confusion is possible`,\n      });\n    }\n\n    // --- Check 3: HS256 algorithm (potential confusion on RSA endpoints) ---\n    if (alg === 'hs256') {\n      findings.push({\n        slug: 'hs256',\n        title: 'DETECT: JWT Uses HS256',\n        detail: `JWT uses HS256 symmetric signing in ${source}\\nIf the server expects RS256, the public key can be used as HMAC secret (alg confusion attack)\\nTest: change alg to HS256 and sign with the RS256 public key`,\n      });\n    }\n\n    // --- Check 4: kid header with path traversal or injection ---\n    if (header.kid) {\n      const kidStr = String(header.kid);\n      if (/\\.\\.\\/|\\/dev\\/null|\\/proc\\/|\\/etc\\//i.test(kidStr)) {\n        findings.push({\n          slug: 'kid-traversal',\n          title: 'DETECT: JWT kid Path Traversal',\n          detail: `JWT kid header contains traversal pattern: \"${kidStr}\"\\nSource: ${source}\\nThis may allow signing with a known file as key material (e.g., /dev/null = empty key)`,\n        });\n      }\n      // kid SQL injection indicators\n      if (/('|union\\s+select|--|;|\\bor\\b\\s+\\d|sleep\\s*\\()/i.test(kidStr)) {\n        findings.push({\n          slug: 'kid-sqli',\n          title: 'DETECT: JWT kid SQL Injection Pattern',\n          detail: `JWT kid header contains SQL injection pattern: \"${kidStr}\"\\nSource: ${source}\\nIf kid is used in a database query, SQL injection can retrieve or set arbitrary signing keys`,\n        });\n      }\n    }\n\n    // --- Check 5: jku URL in header ---\n    if (header.jku) {\n      findings.push({\n        slug: 'jku-url',\n        title: 'DETECT: JWT jku Header Present',\n        detail: `JWT contains jku (JWK Set URL): ${header.jku}\\nSource: ${source}\\nIf the server fetches keys from this URL, replace with attacker-controlled URL to forge tokens`,\n      });\n    }\n\n    // --- Check 6: jwk embedded key in header ---\n    if (header.jwk) {\n      findings.push({\n        slug: 'jwk-embedded',\n        title: 'DETECT: JWT Embedded JWK Key',\n        detail: `JWT header contains embedded jwk key\\nSource: ${source}\\nSelf-signed JWT — inject your own key pair to forge tokens`,\n      });\n    }\n\n    // --- Check 7: Java ECDSA blank signature (CVE-2022-21449) ---\n    if ((alg === 'es256' || alg === 'es384' || alg === 'es512') && parts[2] === '') {\n      findings.push({\n        slug: 'ecdsa-blank',\n        title: 'DETECT: JWT ECDSA Blank Signature (CVE-2022-21449)',\n        detail: `ECDSA JWT with blank signature in ${source}\\nJava versions < 15.0.3/17.0.3/18.0.1 accept blank ECDSA signatures\\nCVE-2022-21449: Psychic Signatures vulnerability`,\n      });\n    }\n\n    if (!payload) continue;\n\n    // --- Check 8: Missing exp claim ---\n    if (payload.exp === undefined) {\n      findings.push({\n        slug: 'no-exp',\n        title: 'DETECT: JWT Missing Expiration',\n        detail: `JWT has no exp claim in ${source}\\nTokens without expiration never expire — stolen tokens remain valid indefinitely`,\n      });\n    }\n\n    // --- Check 9: PII and sensitive data in claims ---\n    const sensitiveFields = ['email', 'password', 'secret', 'ssn', 'credit_card', 'phone'];\n    const foundSensitive = [];\n    for (const field of sensitiveFields) {\n      if (payload[field] !== undefined) {\n        foundSensitive.push(`${field}=${JSON.stringify(payload[field])}`);\n      }\n    }\n    if (foundSensitive.length > 0) {\n      findings.push({\n        slug: 'pii-claims',\n        title: 'DETECT: JWT Contains Sensitive Claims',\n        detail: `JWT in ${source} contains sensitive data in plaintext claims:\\n${foundSensitive.join(', ')}\\nJWT payloads are base64-encoded, not encrypted — data is visible to anyone with the token`,\n      });\n    }\n\n    // --- Check 10: Privilege indicators in claims ---\n    const privFields = ['role', 'roles', 'isAdmin', 'is_admin', 'admin', 'scope', 'permissions', 'groups'];\n    const foundPriv = [];\n    for (const field of privFields) {\n      if (payload[field] !== undefined) {\n        foundPriv.push(`${field}=${JSON.stringify(payload[field])}`);\n      }\n    }\n    if (foundPriv.length > 0) {\n      findings.push({\n        slug: 'priv-claims',\n        title: 'DETECT: JWT Privilege Claims',\n        detail: `JWT in ${source} contains authorization claims:\\n${foundPriv.join(', ')}\\nTest: modify these claims and re-sign (if key is weak or alg confusion is possible) for privilege escalation`,\n      });\n    }\n\n    // --- Check 11: UUIDv1 in sub claim (predictable) ---\n    if (payload.sub && typeof payload.sub === 'string') {\n      const uuidV1Re = /^[0-9a-f]{8}-[0-9a-f]{4}-1[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n      if (uuidV1Re.test(payload.sub)) {\n        findings.push({\n          slug: 'uuidv1-sub',\n          title: 'DETECT: JWT UUIDv1 Subject',\n          detail: `JWT sub claim uses UUIDv1: ${payload.sub}\\nSource: ${source}\\nUUIDv1 encodes timestamp and MAC address — predictable and leaks host info`,\n        });\n      }\n    }\n\n    // --- Check 12: Known weak secrets (detect by claims pattern) ---\n    if (payloadJson) {\n      // ASP.NET Boilerplate default key pattern\n      if (payloadJson.includes('AbpSession') || payloadJson.includes('http://www.aspnetboilerplate.com')) {\n        findings.push({\n          slug: 'aspnet-boilerplate',\n          title: 'DETECT: JWT ASP.NET Boilerplate Pattern',\n          detail: `JWT claims match ASP.NET Boilerplate pattern in ${source}\\nDefault signing key may be: <ProjectName>_C421AAEE0D114E9C\\nTest: brute-force the HMAC secret with known defaults`,\n        });\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-jwt-weakness-analyzer:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nSkill: ~/.claude/skills/json-web-token/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "JWT Weakness Analyzer",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"eyJ\" OR req.raw.cont:\"eyJ\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "7c916459-ad74-451b-bd3e-52b06734bfa9",
+  "kind": "passive",
+  "name": "JWT Weakness Analyzer"
+}

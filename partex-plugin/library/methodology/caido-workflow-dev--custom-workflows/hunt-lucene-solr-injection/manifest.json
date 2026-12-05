@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects Lucene/Solr injection surfaces: error messages, Solr response format fingerprints, Solr-specific parameters, and search endpoints with Lucene syntax",
+  "id": "hunt-lucene-solr-injection",
+  "name": "Lucene / Solr Injection Surface",
+  "version": "1.0.0"
+}

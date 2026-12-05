@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects requests with duplicate parameter names in query string or POST body, and parameters appearing in both query and body simultaneously",
+  "id": "hunt-hpp-surface",
+  "name": "HTTP Parameter Pollution Surface",
+  "version": "1.0.0"
+}

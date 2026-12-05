@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Maps available HTTP methods per endpoint via Allow headers and flags dangerous methods like TRACE, PUT, DELETE, and PATCH",
+  "id": "hunt-http-method-discovery",
+  "name": "HTTP Method Discovery",
+  "version": "1.0.0"
+}

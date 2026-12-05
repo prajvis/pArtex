@@ -1,0 +1,131 @@
+{
+  "description": "Automatically renews expired authentication tokens (Bearer, session cookie, JWT, custom header) before requests are sent, keeping Replay sessions alive without manual token updates",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 290
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_request",
+        "definition_id": "caido/on-intercept-request",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Request",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_request.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_request.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "",
+              "kind": "string"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Auto Auth Renewal\n * ID: hunt-auto-auth-renewal\n * Category: Session Management\n * Colour: #22c55e\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/account-takeover/\n * Community overlap: none (no community workflows handle automatic auth renewal)\n *\n * Automatically renews expired authentication tokens before requests\n * are sent. Supports Bearer tokens, session cookies, custom headers,\n * and JWTs. Detects expiry via JWT exp claim or configurable max age.\n *\n * SETUP:\n *   1. Edit the CONFIG object below for your target application\n *   2. Enable the workflow in Caido's Automate tab\n *   3. Ensure your target is in scope\n *   4. Replay requests — auth will be refreshed automatically\n *\n * HOW IT WORKS:\n *   - Triggers on every outgoing request (on-intercept-request)\n *   - Checks if the cached token is expired (JWT exp or max age)\n *   - If expired, sends a login/refresh request to obtain a new token\n *   - Injects the fresh token into the outgoing request header/cookie\n *   - Skips requests to the auth endpoints themselves (no infinite loop)\n *\n * SUPPORTED AUTH TYPES:\n *   - 'bearer'        → Authorization: Bearer <token>\n *   - 'cookie'        → Cookie: <name>=<value>\n *   - 'custom-header' → <HeaderName>: <value>  (API keys, X-Auth-Token, etc.)\n *\n * TOKEN EXTRACTION:\n *   - JSON body: dot-notation path (e.g. 'data.access_token')\n *   - Set-Cookie header: extracts by cookie name\n *   - Plain text body: uses entire response body as token\n *\n * JWT HANDLING:\n *   - Automatically detects JWT format (eyJ... three-part base64url)\n *   - Reads the exp claim and refreshes before expiry (configurable buffer)\n *   - Falls back to max-age timer for non-JWT tokens\n */\n\n// ================================================================\n//  CONFIGURATION — Edit these values for your target application\n// ================================================================\nconst CONFIG = {\n  // ----- Auth mechanism -----\n  // 'bearer'        → Sets Authorization: Bearer <token>\n  // 'cookie'        → Sets/updates a named cookie\n  // 'custom-header' → Sets a custom header with the token value\n  authType: 'bearer',\n\n  // Header name when authType is 'custom-header'\n  customHeaderName: 'X-Auth-Token',\n\n  // Cookie name when authType is 'cookie'\n  cookieName: 'session_id',\n\n  // ----- Login endpoint -----\n  // The endpoint that returns a fresh auth token\n  loginUrl: 'https://target.example.com/api/auth/login',\n  loginMethod: 'POST',\n  loginContentType: 'application/json',\n  // Examples:\n  //   JSON: JSON.stringify({ username: 'user', password: 'pass' })\n  //   Form: 'username=user&password=pass'  (set loginContentType to 'application/x-www-form-urlencoded')\n  loginBody: JSON.stringify({\n    username: 'your-username',\n    password: 'your-password',\n  }),\n  // Additional headers for login request (optional)\n  loginExtraHeaders: {},\n\n  // ----- Refresh token endpoint (optional) -----\n  // Leave refreshUrl empty to always use the login endpoint.\n  // If set, the workflow tries the refresh endpoint first, then\n  // falls back to login if the refresh token is missing or expired.\n  // Use {{REFRESH_TOKEN}} as a placeholder in refreshBody — it will\n  // be replaced with the cached refresh token at runtime.\n  refreshUrl: '',\n  refreshMethod: 'POST',\n  refreshContentType: 'application/json',\n  refreshBody: JSON.stringify({\n    refresh_token: '{{REFRESH_TOKEN}}',\n  }),\n\n  // ----- Token extraction from login/refresh response -----\n  // Dot-notation path in JSON response body\n  // Examples: 'access_token', 'data.token', 'result.jwt', 'token'\n  tokenJsonPath: 'access_token',\n\n  // Path to refresh token in response (for OAuth2 refresh_token flow)\n  refreshTokenJsonPath: 'refresh_token',\n\n  // Set true to extract token from Set-Cookie header instead of body\n  extractFromSetCookie: false,\n\n  // ----- Expiry / refresh timing -----\n  // Seconds before JWT exp claim to trigger early refresh\n  refreshBufferSeconds: 60,\n\n  // Force refresh after this many seconds (non-JWT tokens or fallback)\n  maxTokenAgeSeconds: 1800,\n\n  // ----- Host targeting -----\n  // Only inject tokens into requests to these hosts (empty = all in-scope)\n  // Supports wildcard: '*.example.com'\n  targetHosts: [],\n\n  // ----- Path exclusions (avoid infinite auth loops) -----\n  // Requests to these path prefixes are never modified.\n  // The login and refresh URL paths are auto-added at runtime.\n  excludePaths: [\n    '/api/auth/login',\n    '/api/auth/refresh',\n    '/api/auth/token',\n    '/oauth/token',\n    '/login',\n    '/health',\n    '/healthz',\n  ],\n\n  // ----- CSRF companion token (optional) -----\n  // If the login response includes a CSRF token alongside the auth token,\n  // extract it and inject it as a header on every request.\n  csrfTokenJsonPath: '',        // e.g. 'csrf_token'\n  csrfHeaderName: 'X-CSRF-Token',\n};\n\n// ================================================================\n//  AUTO-DERIVE EXCLUDED PATHS from login/refresh URLs\n// ================================================================\nconst _resolvedExcludes = (() => {\n  const extras = [];\n  try { extras.push(new URL(CONFIG.loginUrl).pathname); } catch {}\n  if (CONFIG.refreshUrl) {\n    try { extras.push(new URL(CONFIG.refreshUrl).pathname); } catch {}\n  }\n  return [...new Set([...CONFIG.excludePaths, ...extras])];\n})();\n\n// ================================================================\n//  TOKEN CACHE — persists within the Caido session\n// ================================================================\nlet cachedToken = null;\nlet cachedRefreshToken = null;\nlet cachedCsrfToken = null;\nlet tokenObtainedAt = 0;\nlet jwtExpiresAt = 0; // 0 = unknown or not a JWT\nlet refreshInProgress = null; // Promise to deduplicate concurrent refreshes\nlet lastFetchReachedServer = false; // true when login endpoint responded (even with error)\n\n// ================================================================\n//  HELPERS\n// ================================================================\n\n/**\n * Base64url decode (no padding required).\n */\nfunction b64uDecode(str) {\n  try {\n    const padded = str.replace(/-/g, '+').replace(/_/g, '/');\n    const pad = padded.length % 4;\n    const b64 = pad ? padded + '='.repeat(4 - pad) : padded;\n    return atob(b64);\n  } catch {\n    return null;\n  }\n}\n\n/**\n * Extract the exp claim from a JWT. Returns epoch seconds or 0.\n */\nfunction parseJwtExpiry(token) {\n  if (!token) return 0;\n  const parts = token.split('.');\n  if (parts.length !== 3) return 0;\n  const json = b64uDecode(parts[1]);\n  if (!json) return 0;\n  try {\n    const payload = JSON.parse(json);\n    return typeof payload.exp === 'number' ? payload.exp : 0;\n  } catch {\n    return 0;\n  }\n}\n\n/**\n * Traverse a nested object by dot-notation path.\n * getNestedValue({data:{token:'abc'}}, 'data.token') → 'abc'\n */\nfunction getNestedValue(obj, path) {\n  return path.split('.').reduce(\n    (o, k) => (o && o[k] !== undefined ? o[k] : undefined),\n    obj\n  );\n}\n\n/**\n * Check whether the cached token is expired or about to expire.\n */\nfunction isTokenExpired() {\n  if (!cachedToken) return true;\n  const now = Math.floor(Date.now() / 1000);\n\n  // JWT with exp claim — use it with buffer\n  if (jwtExpiresAt > 0) {\n    return now >= jwtExpiresAt - CONFIG.refreshBufferSeconds;\n  }\n\n  // Non-JWT — use max age timer\n  if (tokenObtainedAt > 0) {\n    return now >= tokenObtainedAt + CONFIG.maxTokenAgeSeconds;\n  }\n\n  return true;\n}\n\n/**\n * Check if a path should be excluded from token injection.\n */\nfunction shouldSkipPath(path) {\n  return _resolvedExcludes.some(p => path === p || path.startsWith(p + '/') || path.startsWith(p + '?'));\n}\n\n/**\n * Check if a host should be skipped based on targetHosts config.\n */\nfunction shouldSkipHost(host) {\n  if (!CONFIG.targetHosts || CONFIG.targetHosts.length === 0) return false;\n  return !CONFIG.targetHosts.some(pattern => {\n    if (pattern.startsWith('*.')) {\n      const suffix = pattern.slice(1);\n      return host === pattern.slice(2) || host.endsWith(suffix);\n    }\n    return host === pattern;\n  });\n}\n\n/**\n * Perform the login or refresh request and cache the new token.\n * Uses a deduplication promise so concurrent requests don't all\n * try to refresh simultaneously.\n */\nasync function fetchNewToken() {\n  // Deduplicate: if a refresh is already in progress, wait for it\n  if (refreshInProgress) {\n    await refreshInProgress;\n    return cachedToken;\n  }\n\n  refreshInProgress = (async () => {\n    try {\n      await doFetchToken();\n    } finally {\n      refreshInProgress = null;\n    }\n  })();\n\n  await refreshInProgress;\n  return cachedToken;\n}\n\nasync function doFetchToken() {\n  // Guard: fetch() may not be available in older Caido versions\n  if (typeof fetch === 'undefined') return;\n  lastFetchReachedServer = false;\n\n  const useRefresh = CONFIG.refreshUrl && cachedRefreshToken;\n  const url = useRefresh ? CONFIG.refreshUrl : CONFIG.loginUrl;\n  const method = useRefresh ? CONFIG.refreshMethod : CONFIG.loginMethod;\n  const contentType = useRefresh ? CONFIG.refreshContentType : CONFIG.loginContentType;\n  let body = useRefresh ? CONFIG.refreshBody : CONFIG.loginBody;\n\n  // Substitute refresh token placeholder\n  if (useRefresh && body && cachedRefreshToken) {\n    body = body.replace('{{REFRESH_TOKEN}}', cachedRefreshToken);\n  }\n\n  const headers = { 'Content-Type': contentType, ...CONFIG.loginExtraHeaders };\n\n  let resp;\n  try {\n    resp = await fetch(url, {\n      method,\n      headers,\n      body: method !== 'GET' ? body : undefined,\n      redirect: 'follow',\n    });\n  } catch (err) {\n    // Network error — if we were trying refresh, fall back to login\n    if (useRefresh) {\n      cachedRefreshToken = null;\n      return doFetchToken();\n    }\n    return;\n  }\n\n  lastFetchReachedServer = true;\n\n  if (!resp.ok) {\n    // Refresh failed (e.g. refresh token expired) — fall back to login\n    if (useRefresh) {\n      cachedRefreshToken = null;\n      return doFetchToken();\n    }\n    return;\n  }\n\n  // Guard: HTML response likely means a redirect to a login page, not a token\n  const respContentType = resp.headers.get('content-type') || '';\n  if (!CONFIG.extractFromSetCookie && respContentType.includes('text/html')) {\n    if (useRefresh) { cachedRefreshToken = null; return doFetchToken(); }\n    return;\n  }\n\n  // --- Extract the token ---\n  let newToken = null;\n  let newRefreshToken = null;\n\n  if (CONFIG.extractFromSetCookie) {\n    // Handle multiple Set-Cookie headers\n    let setCookieValues;\n    if (typeof resp.headers.getAll === 'function') {\n      setCookieValues = resp.headers.getAll('set-cookie');\n    } else {\n      setCookieValues = [];\n      for (const [key, value] of resp.headers.entries()) {\n        if (key.toLowerCase() === 'set-cookie') setCookieValues.push(value);\n      }\n      if (setCookieValues.length === 0) {\n        const single = resp.headers.get('set-cookie');\n        if (single) setCookieValues = [single];\n      }\n    }\n    const setCookie = (setCookieValues || []).join('; ');\n    const re = new RegExp(CONFIG.cookieName + '=([^;\\\\s]+)');\n    const m = setCookie.match(re);\n    if (m) newToken = m[1];\n  } else {\n    const text = await resp.text();\n    try {\n      const json = JSON.parse(text);\n      newToken = getNestedValue(json, CONFIG.tokenJsonPath);\n      if (CONFIG.refreshTokenJsonPath) {\n        newRefreshToken = getNestedValue(json, CONFIG.refreshTokenJsonPath);\n      }\n      // Extract CSRF companion token if configured\n      if (CONFIG.csrfTokenJsonPath) {\n        const csrfVal = getNestedValue(json, CONFIG.csrfTokenJsonPath);\n        if (csrfVal) cachedCsrfToken = String(csrfVal);\n      }\n    } catch {\n      // Not JSON — use the whole body as the token (e.g. plain text token endpoint)\n      const trimmed = text ? text.trim() : '';\n      if (trimmed.length > 0 && trimmed.length < 4096 && !/<[a-z][\\s\\S]*>/i.test(trimmed)) {\n        newToken = trimmed;\n      }\n    }\n  }\n\n  if (newToken) {\n    cachedToken = String(newToken);\n    tokenObtainedAt = Math.floor(Date.now() / 1000);\n    jwtExpiresAt = parseJwtExpiry(cachedToken);\n    if (newRefreshToken) {\n      cachedRefreshToken = String(newRefreshToken);\n    }\n  }\n}\n\n// ================================================================\n//  MAIN\n// ================================================================\nexport async function run({ request, response }, sdk) {\n  // NOTE: This is an on-intercept-request workflow — response does not exist.\n  // Do NOT add `if (!response) return;` here; it would exit immediately.\n\n  const host = request.getHost();\n  const path = request.getPath();\n\n  // Skip requests to non-target hosts\n  if (shouldSkipHost(host)) return;\n\n  // Skip auth endpoints to prevent infinite loop\n  if (shouldSkipPath(path)) return;\n\n  // Refresh the token if expired or missing\n  if (isTokenExpired()) {\n    await fetchNewToken();\n\n    if (!cachedToken) {\n      // Only report failure if we actually reached the login server.\n      // Network errors (DNS failure, unreachable host) are silently skipped\n      // since they usually mean the CONFIG hasn't been set up yet.\n      if (!lastFetchReachedServer) return;\n\n      // Token refresh failed — create a one-time finding to alert the tester\n      const dedupeKey = `detect:hunt-auto-auth-renewal:${host}:login-failed`;\n\n      await sdk.findings.create({\n        title: 'DETECT: Auto Auth Renewal — Login Failed',\n        description: [\n          `Host: ${host}`,\n          `Login URL: ${CONFIG.loginUrl}`,\n          `Auth type: ${CONFIG.authType}`,\n          '',\n          'The workflow could not obtain a valid auth token.',\n          'Check the CONFIG section in the workflow JavaScript node:',\n          '  - loginUrl, loginMethod, loginBody',\n          '  - tokenJsonPath or extractFromSetCookie',\n          '  - Ensure the login endpoint is reachable',\n        ].join('\\n'),\n        reporter: 'openhunt-detect',\n        request,\n        dedupeKey: dedupeKey,\n      });\n      return;\n    }\n  }\n\n  // --- Inject the fresh token into the outgoing request ---\n  switch (CONFIG.authType) {\n    case 'bearer':\n      request.setHeader('Authorization', `Bearer ${cachedToken}`);\n      break;\n\n    case 'cookie': {\n      const existing = (request.getHeader('Cookie')?.[0] ?? '');\n      const re = new RegExp(`(^|;\\\\s*)${CONFIG.cookieName}=[^;]*`);\n      let updated;\n      if (re.test(existing)) {\n        // Replace existing cookie value\n        updated = existing.replace(re, `$1${CONFIG.cookieName}=${cachedToken}`);\n      } else {\n        // Append new cookie\n        updated = existing\n          ? `${existing}; ${CONFIG.cookieName}=${cachedToken}`\n          : `${CONFIG.cookieName}=${cachedToken}`;\n      }\n      request.setHeader('Cookie', updated);\n      break;\n    }\n\n    case 'custom-header':\n      request.setHeader(CONFIG.customHeaderName, cachedToken);\n      break;\n  }\n\n  // Inject CSRF companion token if available\n  if (CONFIG.csrfTokenJsonPath && cachedCsrfToken) {\n    request.setHeader(CONFIG.csrfHeaderName, cachedCsrfToken);\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Auto Auth Renewal",
+        "version": "0.1.0"
+      }
+    ]
+  },
+  "id": "d3e8f1a2-7b4c-4e9d-a5f6-8c2d1e0b3a4f",
+  "kind": "passive",
+  "name": "Auto Auth Renewal"
+}

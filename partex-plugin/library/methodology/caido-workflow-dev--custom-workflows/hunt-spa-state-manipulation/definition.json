@@ -1,0 +1,185 @@
+{
+  "description": "Detects SPA state manipulation surface including client-side auth state flags, route guard patterns, SPA state management store exposure, and JWT tokens in HTML/JS responses",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: SPA State Manipulation\n * ID: hunt-spa-state-manipulation\n * Category: XSS & Client-Side\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/spa-state-manipulation/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only scan HTML and JavaScript responses\n  if (\n    !contentType.includes('text/html') &&\n    !contentType.includes('javascript') &&\n    !contentType.includes('ecmascript') &&\n    !contentType.includes('application/json')\n  ) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if (!respBody) return;\n\n  const indicators = [];\n\n  // --- Detection 1: Client-side auth state in responses ---\n  const authStatePatterns = [\n    { re: /[\"']isAdmin[\"']\\s*:/g, label: 'isAdmin — client-side admin flag' },\n    { re: /[\"']isAuthenticated[\"']\\s*:/g, label: 'isAuthenticated — client-side auth flag' },\n    { re: /[\"']userRole[\"']\\s*:/g, label: 'userRole — client-side role assignment' },\n    { re: /[\"']permissions[\"']\\s*:\\s*\\[/g, label: 'permissions — client-side permission array' },\n    { re: /[\"']featureFlags[\"']\\s*:/g, label: 'featureFlags — client-side feature gating' },\n    { re: /[\"']canAccess[\"']\\s*:/g, label: 'canAccess — client-side access control' },\n    { re: /[\"']hasPermission[\"']\\s*:/g, label: 'hasPermission — client-side permission check' },\n  ];\n\n  for (const { re, label } of authStatePatterns) {\n    if (re.test(respBody)) {\n      indicators.push(label);\n    }\n  }\n\n  // --- Detection 2: Route guard patterns ---\n  const routeGuardPatterns = [\n    { re: /\\brequiresAuth\\b/, label: 'requiresAuth — route-level auth guard' },\n    { re: /\\bcanActivate\\b/, label: 'canActivate — Angular route guard' },\n    { re: /\\bPrivateRoute\\b/, label: 'PrivateRoute — React private route component' },\n    { re: /\\bAuthGuard\\b/, label: 'AuthGuard — generic auth guard class' },\n    { re: /\\bbeforeRouteEnter\\b/, label: 'beforeRouteEnter — Vue navigation guard' },\n    { re: /\\bauthRequired\\b/, label: 'authRequired — route auth requirement' },\n  ];\n\n  for (const { re, label } of routeGuardPatterns) {\n    if (re.test(respBody)) {\n      indicators.push(label);\n    }\n  }\n\n  // --- Detection 3: SPA state management stores ---\n  const stateStorePatterns = [\n    { re: /\\bcreateStore\\b.*\\bredux\\b|\\bredux\\b.*\\bcreateStore\\b/i, label: 'Redux store detected' },\n    { re: /\\bVuex\\.Store\\b|\\bcreateStore\\s*\\(\\s*\\{/i, label: 'Vuex/Pinia store detected' },\n    { re: /\\bcreatePinia\\b|\\bdefineStore\\b/, label: 'Pinia store detected' },\n    { re: /__NEXT_DATA__/, label: '__NEXT_DATA__ — Next.js hydration state exposed' },\n    { re: /__NUXT__/, label: '__NUXT__ — Nuxt.js hydration state exposed' },\n    { re: /window\\.__STATE__/, label: 'window.__STATE__ — global state object' },\n    { re: /window\\.__INITIAL_STATE__/, label: 'window.__INITIAL_STATE__ — SSR initial state' },\n  ];\n\n  for (const { re, label } of stateStorePatterns) {\n    if (re.test(respBody)) {\n      indicators.push(label);\n    }\n  }\n\n  // --- Detection 4: SPA framework fingerprints in response body ---\n  const frameworkPatterns = [\n    { re: /data-reactroot|_reactRootContainer|react\\.production\\.min\\.js|react-dom[.\\/\"]/i, label: 'React — framework fingerprint detected' },\n    { re: /data-v-[a-f0-9]{6,}|data-server-rendered=\"true\"|vue\\.runtime\\.[a-z]+\\.js/i, label: 'Vue — framework fingerprint detected' },\n    { re: /ng-version=|ng-app=|ng-controller=|angular\\.min\\.js/i, label: 'Angular — framework fingerprint detected' },\n    { re: /id=\"___gatsby\"|__PATH_PREFIX__|gatsby-chunk-mapping/, label: 'Gatsby — framework fingerprint detected' },\n    { re: /class=\"ember-application\"|ember-view|ember\\.min\\.js/, label: 'Ember — framework fingerprint detected' },\n    { re: /svelte-[a-z0-9]{6,}|__svelte/, label: 'Svelte/SvelteKit — framework fingerprint detected' },\n    { re: /__remixContext|__remixManifest/, label: 'Remix — framework fingerprint detected' },\n  ];\n\n  for (const { re, label } of frameworkPatterns) {\n    if (re.test(respBody)) {\n      indicators.push(label);\n    }\n  }\n\n  // --- Detection 5: JWT in response body ---\n  // Match eyJ followed by base64url characters (at least 20 chars for a valid JWT header)\n  const jwtRe = /eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}/;\n  if (jwtRe.test(respBody)) {\n    // Only flag for HTML/JS where it's accessible to client-side scripts\n    if (contentType.includes('text/html') || contentType.includes('javascript')) {\n      indicators.push('JWT token found in HTML/JS response body — accessible to client-side scripts');\n    }\n  }\n\n  if (indicators.length === 0) return;\n\n  const dedupeKey = `detect:hunt-spa-state-manipulation:${host}:${path}`;\n\n  await sdk.findings.create({\n    title: 'DETECT: SPA State Manipulation Surface',\n    description: `Host: ${host}\\nPath: ${path}\\nIndicators found: ${indicators.length}\\n\\n${indicators.map(i => '- ' + i).join('\\n')}\\n\\nClient-side state and authorization logic can be tampered via browser devtools, local storage manipulation, or intercepting proxy. Any access control enforced only on the client is bypassable.\\nNext step: Inspect the state objects in browser devtools, modify auth flags (isAdmin, userRole), and verify whether the server enforces the same restrictions.\\nSkill: ~/.claude/skills/spa-state-manipulation/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "SPA State Manipulation",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"isAdmin\" OR resp.raw.cont:\"isAuthenticated\" OR resp.raw.cont:\"userRole\" OR resp.raw.cont:\"featureFlags\" OR resp.raw.cont:\"__NEXT_DATA__\" OR resp.raw.cont:\"__NUXT__\" OR resp.raw.cont:\"AuthGuard\" OR resp.raw.cont:\"PrivateRoute\" OR resp.raw.cont:\"requiresAuth\" OR resp.raw.cont:\"data-reactroot\" OR resp.raw.cont:\"_reactRootContainer\" OR resp.raw.cont:\"data-v-\" OR resp.raw.cont:\"ng-version\" OR resp.raw.cont:\"___gatsby\" OR resp.raw.cont:\"ember-application\" OR resp.raw.cont:\"__svelte\" OR resp.raw.cont:\"__remixContext\" OR resp.raw.cont:\"__remixManifest\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "120c539e-68b8-4622-b86b-56414ce12ed3",
+  "kind": "passive",
+  "name": "SPA State Manipulation"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Detects database error messages in responses indicating SQL injection: MySQL, MSSQL, Oracle, PostgreSQL, SQLite, DB2, BigQuery, Hibernate",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: SQL Error Detector\n * ID: hunt-sql-error-detector\n * Category: Injection\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/sql-injection/\n * Community overlap: owasptop25 (parameter names only, not error detection)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/') ||\n    respContentType.includes('application/pdf') ||\n    respContentType.includes('application/zip') ||\n    respContentType.includes('application/octet-stream')\n  ) return;\n\n  // Only scan 4xx/5xx responses, OR 2xx/3xx responses that have error-like content\n  const isErrorResponse = code >= 400;\n  const hasErrorContent = /error|exception|syntax|invalid|unexpected|unterminated|unclosed|quotation|duplicate|manual/i.test(respBody);\n  if (!isErrorResponse && !hasErrorContent) return;\n\n  const findings = [];\n\n  // --- Detection 1: MySQL errors ---\n  const mysqlPatterns = [\n    { re: /You have an error in your SQL syntax/i, name: 'MySQL syntax error' },\n    { re: /ER_PARSE_ERROR/i, name: 'MySQL ER_PARSE_ERROR' },\n    { re: /MySQLSyntaxErrorException/i, name: 'MySQL Java exception' },\n    { re: /XPATH syntax error/i, name: 'MySQL XPATH syntax error (extractvalue/updatexml)' },\n    { re: /Duplicate entry .{0,60} for key/i, name: 'MySQL duplicate key error (boolean inference)' },\n    { re: /com\\.mysql\\.jdbc\\.(exceptions\\.)?jdbc4?\\./i, name: 'MySQL JDBC exception' },\n    { re: /MySQLNonTransientConnectionException/i, name: 'MySQL connection exception' },\n    { re: /check the manual that (corresponds to|accompanies) your (MySQL|MariaDB) server version/i, name: 'MySQL/MariaDB version hint' },\n  ];\n\n  for (const { re, name } of mysqlPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — MySQL (${name})`,\n        detail: `Response contains MySQL error: ${name}\\nIndicates unsanitised user input is interpolated into a SQL query\\nTest with: ' OR 1=1--, UNION SELECT, error-based extraction via EXTRACTVALUE/UPDATEXML`,\n        confidence: 'High',\n        db: 'MySQL',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 2: MSSQL errors ---\n  const mssqlPatterns = [\n    { re: /Unclosed quotation mark after the character string/i, name: 'MSSQL unclosed quotation mark' },\n    { re: /Incorrect syntax near/i, name: 'MSSQL incorrect syntax' },\n    { re: /Invalid object name/i, name: 'MSSQL invalid object name' },\n    { re: /Microsoft OLE DB Provider for SQL Server/i, name: 'MSSQL OLE DB provider' },\n    { re: /Microsoft SQL Native Client/i, name: 'MSSQL native client' },\n    { re: /\\[Microsoft\\]\\[ODBC SQL Server Driver\\]/i, name: 'MSSQL ODBC driver' },\n    { re: /SqlException/i, name: 'MSSQL SqlException' },\n    { re: /System\\.Data\\.SqlClient\\./i, name: 'MSSQL System.Data.SqlClient' },\n    { re: /mssql_query\\(\\)/i, name: 'MSSQL PHP mssql_query()' },\n  ];\n\n  for (const { re, name } of mssqlPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — MSSQL (${name})`,\n        detail: `Response contains MSSQL error: ${name}\\nIndicates unsanitised user input in a T-SQL query\\nTest with: '; EXEC xp_cmdshell, UNION SELECT, stacked queries, time-based via WAITFOR DELAY`,\n        confidence: 'High',\n        db: 'MSSQL',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 3: Oracle errors ---\n  const oraclePatterns = [\n    { re: /ORA-\\d{4,5}:/i, name: 'Oracle ORA- error code' },\n    { re: /PLS-\\d{4,5}:/i, name: 'Oracle PL/SQL error code' },\n    { re: /TNS-\\d{4,5}:/i, name: 'Oracle TNS error code' },\n    { re: /oracle\\.jdbc\\./i, name: 'Oracle JDBC exception' },\n    { re: /java\\.sql\\.SQLException.*ORA-/i, name: 'Oracle JDBC SQLException' },\n  ];\n\n  for (const { re, name } of oraclePatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — Oracle (${name})`,\n        detail: `Response contains Oracle error: ${name}\\nIndicates unsanitised user input in an Oracle SQL query\\nTest with: ' AND 1=CTXSYS.DRITHSX.SN(user,(SELECT ...)) FROM DUAL--, UTL_HTTP for SSRF`,\n        confidence: 'High',\n        db: 'Oracle',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 4: PostgreSQL errors ---\n  const pgsqlPatterns = [\n    { re: /unterminated quoted string at or near/i, name: 'PostgreSQL unterminated string' },\n    { re: /syntax error at or near/i, name: 'PostgreSQL syntax error' },\n    { re: /PG::SyntaxError/i, name: 'PostgreSQL PG::SyntaxError (Ruby)' },\n    { re: /PSQLException/i, name: 'PostgreSQL PSQLException (Java)' },\n    { re: /org\\.postgresql\\./i, name: 'PostgreSQL org.postgresql JDBC' },\n    { re: /pg_query\\(\\)/i, name: 'PostgreSQL PHP pg_query()' },\n    { re: /ERROR:\\s+column .{0,60} does not exist/i, name: 'PostgreSQL column does not exist' },\n  ];\n\n  for (const { re, name } of pgsqlPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — PostgreSQL (${name})`,\n        detail: `Response contains PostgreSQL error: ${name}\\nIndicates unsanitised user input in a PostgreSQL query\\nTest with: '; COPY TO/FROM, dollar-quoting bypass, pg_read_file() for LFI`,\n        confidence: 'High',\n        db: 'PostgreSQL',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 5: SQLite errors ---\n  const sqlitePatterns = [\n    { re: /SQLITE_ERROR/i, name: 'SQLite SQLITE_ERROR' },\n    { re: /SQLite\\.Exception/i, name: 'SQLite.Exception (.NET)' },\n    { re: /SQLiteException/i, name: 'SQLiteException (Java/Android)' },\n    { re: /unrecognized token:/i, name: 'SQLite unrecognized token' },\n    { re: /\\[SQLITE_ERROR\\]/i, name: 'SQLite bracketed error' },\n    { re: /sqlite3_exec\\(\\)/i, name: 'SQLite sqlite3_exec' },\n  ];\n\n  for (const { re, name } of sqlitePatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — SQLite (${name})`,\n        detail: `Response contains SQLite error: ${name}\\nIndicates unsanitised user input in a SQLite query\\nTest with: UNION SELECT, sqlite_master enumeration, ATTACH DATABASE for file write`,\n        confidence: 'High',\n        db: 'SQLite',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 6: IBM DB2 errors ---\n  const db2Patterns = [\n    { re: /SQLCODE=-/i, name: 'DB2 SQLCODE error' },\n    { re: /CLI Driver.*DB2/i, name: 'DB2 CLI driver error' },\n    { re: /DB2 SQL error/i, name: 'DB2 SQL error string' },\n    { re: /com\\.ibm\\.db2\\./i, name: 'DB2 Java exception' },\n  ];\n\n  for (const { re, name } of db2Patterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — DB2 (${name})`,\n        detail: `Response contains IBM DB2 error: ${name}\\nIndicates unsanitised user input in a DB2 query\\nTest with: UNION SELECT, VALUES(), stacked queries via semicolons`,\n        confidence: 'High',\n        db: 'DB2',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 7: BigQuery errors ---\n  if (/INVALID_ARGUMENT:\\s*Syntax error/i.test(respBody)) {\n    findings.push({\n      title: 'DETECT: SQL Error — BigQuery (INVALID_ARGUMENT syntax error)',\n      detail: 'Response contains BigQuery INVALID_ARGUMENT syntax error\\nIndicates unsanitised user input passed to a BigQuery SQL query\\nTest with: Standard SQL injection — BigQuery uses GoogleSQL dialect',\n      confidence: 'High',\n      db: 'BigQuery',\n    });\n  }\n\n  // --- Detection 8: Hibernate / ORM errors ---\n  const hibernatePatterns = [\n    { re: /QuerySyntaxException/i, name: 'Hibernate QuerySyntaxException' },\n    { re: /HQL Error/i, name: 'Hibernate HQL error' },\n    { re: /org\\.hibernate\\./i, name: 'Hibernate org.hibernate exception' },\n    { re: /antlr\\.MismatchedTokenException/i, name: 'Hibernate ANTLR token mismatch (HQL)' },\n  ];\n\n  for (const { re, name } of hibernatePatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — Hibernate/ORM (${name})`,\n        detail: `Response contains Hibernate/ORM error: ${name}\\nHQL injection possible even without raw SQL — test with HQL-specific payloads\\nTest: ' AND 1=1, from java.lang.String, class name enumeration`,\n        confidence: 'High',\n        db: 'Hibernate',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 9: Generic SQL error patterns ---\n  const genericPatterns = [\n    { re: /quoted string not properly terminated/i, name: 'quoted string not properly terminated' },\n    { re: /SQL syntax[^.]{0,20}error(?!s?\\s+(?:include|occur|when|such|is|are|can|may|might|could))/i, name: 'SQL syntax error (generic)' },\n    { re: /invalid column name/i, name: 'invalid column name' },\n    { re: /unexpected end of SQL command/i, name: 'unexpected end of SQL command' },\n    { re: /supplied argument is not a valid (MySQL|PostgreSQL|Oracle|SQL)/i, name: 'supplied argument not valid' },\n    { re: /sql_error_msg/i, name: 'sql_error_msg variable in response' },\n  ];\n\n  for (const { re, name } of genericPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SQL Error — Generic (${name})`,\n        detail: `Response contains generic SQL error indicator: ${name}\\nUndetermined database type — check error message for DB fingerprinting clues\\nTest with standard SQLi payloads to identify DB type`,\n        confidence: 'Medium',\n        db: 'Unknown',\n      });\n      break;\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.db.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();\n    const dedupeKey = `detect:hunt-sql-error-detector:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nHTTP Status: ${code}\\nDatabase: ${f.db}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/sql-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "SQL Error Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\" AND resp.raw.ncont:\"content-type: application/pdf\" AND resp.raw.ncont:\"content-type: application/zip\" AND resp.raw.ncont:\"content-type: application/octet-stream\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+  "kind": "passive",
+  "name": "SQL Error Detector"
+}

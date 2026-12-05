@@ -1,0 +1,185 @@
+{
+  "description": "Detects email injection surface including SMTP header injection indicators, email-triggering endpoints, HTML probes in email requests, leaked mail infrastructure references, and email-sending POST endpoints",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Email Injection Surface\n * ID: hunt-email-injection-surface\n * Category: Injection\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/email-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n  const fullInput = (query ? '?' + query : '') + ' ' + reqBody;\n\n  // --- Detection 1: SMTP header injection indicators in request ---\n  const smtpHeaderInjectionRe = /(%0[dD]%0[aA]|%0[aA])\\s*(Bcc|Cc|From|Subject|Reply-To|To)\\s*:/i;\n  if (smtpHeaderInjectionRe.test(fullInput)) {\n    findings.push({\n      title: 'DETECT: SMTP Header Injection Attempt in Request',\n      detail: `Request contains CRLF/LF sequences followed by SMTP header names (Bcc, Cc, From, Subject, Reply-To)\\nThis indicates an attempt to inject additional email headers\\nTest with: email=victim%40test.com%0d%0aBcc:attacker%40evil.com`,\n      confidence: 'High',\n      slug: 'SmtpHeaderInj',\n    });\n  }\n\n  // --- Detection 2: Email-triggering endpoints ---\n  const emailEndpointRe = /\\/(invite|register|signup|contact|notify|subscribe|forgot|share|send-?email|feedback|referral|reset-?password|verify|welcome|newsletter|unsubscribe|opt-?in)/i;\n  if (emailEndpointRe.test(path)) {\n    // Only flag POST/PUT requests or responses indicating email functionality\n    const hasEmailParam = /\\b(email|to|recipient|mail_to|send_to|from|reply_to|subject|message|body)\\b/i.test(fullInput);\n    if ((method === 'POST' || method === 'PUT') && hasEmailParam) {\n      findings.push({\n        title: 'DETECT: Email-Triggering Endpoint',\n        detail: `Path ${path} is an email-triggering endpoint with email-related parameters\\nMethod: ${method}\\nTest for header injection via email parameter: victim@test.com%0d%0aBcc:attacker@evil.com\\nTest for HTML injection in email body if HTML emails are sent`,\n        confidence: 'Medium',\n        slug: 'EmailEndpoint',\n      });\n    }\n  }\n\n  // --- Detection 3: HTML tag probes in email requests ---\n  if (emailEndpointRe.test(path) && (method === 'POST' || method === 'PUT')) {\n    const htmlTagProbeRe = /<(?:b|i|img|iframe|a\\s+href|meta\\s+http-equiv|script|style|link|body|html)\\b/i;\n    if (htmlTagProbeRe.test(reqBody)) {\n      findings.push({\n        title: 'DETECT: HTML Tags in Email Request Body',\n        detail: `Request to email endpoint contains HTML tags in the body\\nIf the application sends HTML emails, injected tags may render in the recipient's email client\\nTest with: <img src=https://attacker.com/track> for email tracking or <a href=https://evil.com>Click</a> for phishing`,\n        confidence: 'Medium',\n        slug: 'HtmlEmailInj',\n      });\n    }\n  }\n\n  // --- Detection 4: MX/SMTP server references in response ---\n  const mxPatterns = [\n    { re: /iphmx\\.com/i, label: 'iphmx.com (Cisco IronPort MX)' },\n    { re: /smtp\\.office365\\.com/i, label: 'smtp.office365.com (Microsoft 365)' },\n    { re: /protection\\.outlook\\.com/i, label: 'protection.outlook.com (Microsoft EOP)' },\n    { re: /aspmx\\.l\\.google\\.com/i, label: 'aspmx.l.google.com (Google Workspace MX)' },\n    { re: /smtp\\.sendgrid\\.net/i, label: 'smtp.sendgrid.net (SendGrid)' },\n    { re: /smtp\\.mailgun\\.org/i, label: 'smtp.mailgun.org (Mailgun)' },\n    { re: /smtp\\.amazonaws\\.com/i, label: 'smtp.amazonaws.com (Amazon SES)' },\n    { re: /mimecast\\.com/i, label: 'mimecast.com (Mimecast gateway)' },\n  ];\n\n  const leakedMx = [];\n  for (const { re, label } of mxPatterns) {\n    if (re.test(respBody)) {\n      leakedMx.push(label);\n    }\n  }\n\n  if (leakedMx.length > 0) {\n    findings.push({\n      title: 'DETECT: Mail Infrastructure Leaked in Response',\n      detail: `Response exposes mail server references:\\n${leakedMx.map(m => '- ' + m).join('\\n')}\\nKnowing the mail infrastructure aids targeted phishing, SPF/DKIM bypass, and mail relay abuse`,\n      confidence: 'Low',\n      slug: 'MxLeak',\n    });\n  }\n\n  // --- Detection 5: Email-sending POST endpoints with mail parameters ---\n  if (method === 'POST') {\n    const mailParamRe = /\\b(smtp|mail|send_email|sendmail|send_message|mailer|email_body|email_subject|mail_from|mail_to)\\b/i;\n    if (mailParamRe.test(fullInput)) {\n      findings.push({\n        title: 'DETECT: Email-Sending POST with Mail Parameters',\n        detail: `POST request contains mail-related parameters (smtp, mail, sendmail, etc.)\\nThis endpoint likely triggers email sending\\nTest for: SMTP header injection, HTML email injection, email spoofing, and mail relay abuse`,\n        confidence: 'Medium',\n        slug: 'MailPostParam',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-email-injection-surface:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/email-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Email Injection Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(invite|register|signup|contact|notify|subscribe|forgot|share|send.*email|feedback|referral)\" OR req.raw.regex:\"(?i)%0[dDaA].*(Bcc|Cc|From)\" OR (req.method.eq:\"POST\" AND req.raw.regex:\"(?i)(smtp|send_email|sendmail|send_message)\")",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "4e488d94-a718-4d60-b0fd-de4bb7ddb185",
+  "kind": "passive",
+  "name": "Email Injection Surface"
+}

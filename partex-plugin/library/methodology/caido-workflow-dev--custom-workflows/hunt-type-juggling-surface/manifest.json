@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects PHP type juggling attack surface including PHP stack indicators, JSON auth endpoints with juggleable fields, hash comparison parameters, serialized PHP cookies, and PHP auth endpoint patterns",
+  "id": "hunt-type-juggling-surface",
+  "name": "Type Juggling Surface",
+  "version": "1.0.0"
+}

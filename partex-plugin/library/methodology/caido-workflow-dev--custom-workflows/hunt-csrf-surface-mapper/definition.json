@@ -1,0 +1,185 @@
+{
+  "description": "Detects state-changing requests (POST/PUT/PATCH/DELETE) missing CSRF tokens, especially when session cookies lack SameSite protection",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: CSRF Surface Mapper\n * ID: hunt-csrf-surface-mapper\n * Category: SSRF & Request Manipulation\n * Colour: #f59e0b\n * Dedup: per-host + method + path\n * Skill refs: ~/.claude/skills/cross-site-request-forgery/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod().toUpperCase();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  // Only check state-changing methods\n  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return;\n\n  // Skip if request uses Bearer token auth (API token, CSRF not applicable)\n  const authHeader = reqHeaders['authorization']?.[0] ?? '';\n  if (authHeader.toLowerCase().startsWith('bearer ')) return;\n\n  // Skip if Content-Type is application/json (browser forms cannot submit JSON without CORS preflight)\n  const contentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  if (contentType.includes('application/json')) return;\n\n  // Skip static asset paths\n  const staticExts = /\\.(js|css|png|jpg|jpeg|gif|svg|ico|woff2?|ttf|eot|map)$/i;\n  if (staticExts.test(path)) return;\n\n  // Check for CSRF token in request headers\n  const csrfHeaders = [\n    'x-csrf-token', 'x-xsrf-token', 'x-csrftoken',\n    'csrf-token', 'x-requested-with'\n  ];\n  const hasCsrfHeader = csrfHeaders.some(h => reqHeaders[h]?.[0]);\n\n  // Check for CSRF token in request body\n  const bodyText = request.getBody()?.toText() ?? '';\n  const csrfBodyParams = [\n    '_csrf', 'csrf_token', 'csrfmiddlewaretoken', 'authenticity_token',\n    '__requestverificationtoken', '_token', 'csrf', 'xsrf_token',\n    '__csrf_token', 'csrftoken'\n  ];\n  const bodyLower = bodyText.toLowerCase();\n  const hasCsrfBody = csrfBodyParams.some(p => bodyLower.includes(p + '='));\n\n  // Check for CSRF token in query string\n  const query = (request.getQuery() ?? '').toLowerCase();\n  const hasCsrfQuery = csrfBodyParams.some(p => query.includes(p + '='));\n\n  if (hasCsrfHeader || hasCsrfBody || hasCsrfQuery) return;\n\n  // Check for Origin/Referer headers (server may validate these)\n  const hasOrigin = !!reqHeaders['origin']?.[0];\n  const hasReferer = !!reqHeaders['referer']?.[0];\n\n  // Check SameSite cookie attributes in response\n  const setCookies = respHeaders['set-cookie'] ?? [];\n  let hasSessionCookie = false;\n  let hasSameSiteProtection = false;\n\n  for (const cookie of setCookies) {\n    const cookieLower = cookie.toLowerCase();\n    if (cookieLower.match(/session|auth|token|jwt|sid|logged|user/)) {\n      hasSessionCookie = true;\n      if (cookieLower.includes('samesite=strict') || cookieLower.includes('samesite=lax')) {\n        hasSameSiteProtection = true;\n      }\n    }\n  }\n\n  // Also check if request already has session cookies (even without Set-Cookie in response)\n  const requestCookies = reqHeaders['cookie']?.[0] ?? '';\n  const hasSessionInRequest = /session|auth|token|jwt|sid|logged/i.test(requestCookies);\n\n  // Determine confidence\n  let confidence = 'Low';\n  let detail = `State-changing ${method} request without CSRF token protection`;\n\n  if (hasSessionCookie && !hasSameSiteProtection) {\n    confidence = 'High';\n    detail += `\\nSession cookie set WITHOUT SameSite protection — highly exploitable`;\n  } else if (hasSessionInRequest) {\n    confidence = 'Medium';\n    detail += `\\nRequest contains session cookies — CSRF may be exploitable depending on SameSite defaults`;\n  }\n\n  if (!hasOrigin && !hasReferer) {\n    detail += `\\nNo Origin or Referer headers in request — server cannot perform header-based CSRF validation`;\n  }\n\n  detail += `\\nContent-Type: ${contentType || 'not set'}`;\n\n  const dedupeKey = `detect:hunt-csrf-surface:${host}:${method}:${path}`;\n\n  await sdk.findings.create({\n    title: `DETECT: CSRF Surface (${method} ${path.substring(0, 60)})`,\n    description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${confidence}\\n${detail}\\nNext step: Create a CSRF PoC HTML form targeting this endpoint and test if the action completes cross-origin\\nSkill: ~/.claude/skills/cross-site-request-forgery/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "CSRF Surface Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.method.eq:\"POST\" OR req.method.eq:\"PUT\" OR req.method.eq:\"PATCH\" OR req.method.eq:\"DELETE\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "44406978-cc63-4858-bad6-e84353916c70",
+  "kind": "passive",
+  "name": "CSRF Surface Mapper"
+}

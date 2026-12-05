@@ -1,0 +1,185 @@
+{
+  "description": "Detects requests with duplicate parameter names in query string or POST body, and parameters appearing in both query and body simultaneously",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: HTTP Parameter Pollution Surface\n * ID: hunt-hpp-surface\n * Category: SSRF & Request Manipulation\n * Colour: #6b7280\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/http-parameter-pollution/\n * Community overlap: gap-sus-params (no overlap — gap-sus-params identifies suspicious param names; this identifies structural duplication)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const contentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  const findings = [];\n\n  // --- Parse query string for duplicate parameter names ---\n  const queryDuplicates = new Map();\n  if (query) {\n    try {\n      const pairs = query.split('&');\n      const queryParamCounts = new Map();\n      for (const pair of pairs) {\n        const eqIdx = pair.indexOf('=');\n        const name = eqIdx >= 0 ? pair.substring(0, eqIdx) : pair;\n        if (!name) continue;\n        const lower = name.toLowerCase();\n        queryParamCounts.set(lower, (queryParamCounts.get(lower) || 0) + 1);\n      }\n      for (const [name, count] of queryParamCounts.entries()) {\n        if (count >= 2) {\n          queryDuplicates.set(name, count);\n        }\n      }\n    } catch (_) {}\n  }\n\n  // --- Parse form-urlencoded body for duplicate parameter names ---\n  const bodyDuplicates = new Map();\n  let bodyParamNames = new Set();\n  if (contentType.includes('application/x-www-form-urlencoded')) {\n    try {\n      const bodyText = request.getBody()?.toText() ?? '';\n      if (bodyText) {\n        const pairs = bodyText.split('&');\n        const bodyParamCounts = new Map();\n        for (const pair of pairs) {\n          const eqIdx = pair.indexOf('=');\n          const name = eqIdx >= 0 ? pair.substring(0, eqIdx) : pair;\n          if (!name) continue;\n          const lower = name.toLowerCase();\n          bodyParamCounts.set(lower, (bodyParamCounts.get(lower) || 0) + 1);\n          bodyParamNames.add(lower);\n        }\n        for (const [name, count] of bodyParamCounts.entries()) {\n          if (count >= 2) {\n            bodyDuplicates.set(name, count);\n          }\n        }\n      }\n    } catch (_) {}\n  }\n\n  // --- Check for query+body pollution (same param in both) ---\n  const queryBodyOverlap = [];\n  if (query && bodyParamNames.size > 0) {\n    try {\n      const queryNames = new Set();\n      const pairs = query.split('&');\n      for (const pair of pairs) {\n        const eqIdx = pair.indexOf('=');\n        const name = eqIdx >= 0 ? pair.substring(0, eqIdx) : pair;\n        if (name) queryNames.add(name.toLowerCase());\n      }\n      for (const name of queryNames) {\n        if (bodyParamNames.has(name)) {\n          queryBodyOverlap.push(name);\n        }\n      }\n    } catch (_) {}\n  }\n\n  // --- Build findings ---\n  if (queryDuplicates.size > 0) {\n    const paramList = Array.from(queryDuplicates.entries()).map(([n, c]) => `${n} (x${c})`).join(', ');\n    findings.push({\n      title: `DETECT: Duplicate Query Parameters`,\n      detail: `Duplicate parameters in query string: ${paramList}\\nDifferent server frameworks handle duplicate parameters differently (first, last, array, comma-joined) — this can be exploited for HPP`,\n      confidence: 'Medium',\n    });\n  }\n\n  if (bodyDuplicates.size > 0) {\n    const paramList = Array.from(bodyDuplicates.entries()).map(([n, c]) => `${n} (x${c})`).join(', ');\n    findings.push({\n      title: `DETECT: Duplicate Body Parameters`,\n      detail: `Duplicate parameters in POST body: ${paramList}\\nBackend may process first or last occurrence differently from frontend validation`,\n      confidence: 'Medium',\n    });\n  }\n\n  if (queryBodyOverlap.length > 0) {\n    findings.push({\n      title: `DETECT: Query+Body Parameter Pollution`,\n      detail: `Parameters in BOTH query string AND POST body: ${queryBodyOverlap.join(', ')}\\nFrameworks may prioritize query or body values differently — this enables parameter precedence attacks`,\n      confidence: 'High',\n    });\n  }\n\n  if (findings.length === 0) return;\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-hpp:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test by adding/modifying duplicate parameters to observe server-side behavior differences\\nSkill: ~/.claude/skills/http-parameter-pollution/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "HTTP Parameter Pollution Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.raw.regex:\"(?i)(\\\\?|&)[^=]+=[^&]*&\" OR req.raw.cont:\"application/x-www-form-urlencoded\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "2d3f7030-d40c-44aa-a432-ca3b576c4772",
+  "kind": "passive",
+  "name": "HTTP Parameter Pollution Surface"
+}

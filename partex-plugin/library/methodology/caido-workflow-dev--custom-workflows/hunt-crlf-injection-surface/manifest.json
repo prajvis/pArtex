@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects CRLF injection surfaces: CRLF sequences in request URLs, parameter reflection in response headers, and redirect Location header reflection",
+  "id": "hunt-crlf-injection-surface",
+  "name": "CRLF Injection Surface",
+  "version": "1.0.0"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Detects GraphQL endpoints accepting batched array payloads that enable rate-limit bypass and brute-force amplification",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: GraphQL Batching Abuse\n * ID: hunt-graphql-batching-abuse\n * Category: Injection\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/graphql-injection/\n * Community overlap: none\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const binaryTypes = ['image/', 'font/', 'audio/', 'video/', 'application/octet-stream', 'application/zip', 'application/pdf'];\n  if (binaryTypes.some(t => contentType.includes(t))) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n\n  const findings = [];\n\n  // Detection 1: Request contains a batched GraphQL array payload\n  const trimmedReq = reqBody.trim();\n  if (trimmedReq.startsWith('[') && trimmedReq.includes('\"query\"')) {\n    let queryCount = 0;\n    try {\n      const parsed = JSON.parse(trimmedReq);\n      if (Array.isArray(parsed)) {\n        queryCount = parsed.filter(item => item && typeof item.query === 'string').length;\n      }\n    } catch (_) {\n      // Fallback: count occurrences of \"query\" keys\n      const matches = trimmedReq.match(/\"query\"\\s*:/g);\n      queryCount = matches ? matches.length : 0;\n    }\n\n    if (queryCount >= 2) {\n      let detail = `Batched GraphQL request detected with ${queryCount} queries in a single array payload.\\nThis enables rate-limit bypass — a single HTTP request executes multiple operations, potentially bypassing per-request auth controls.`;\n\n      // Check for rate-limit headers\n      const rateLimitHeaders = ['x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'ratelimit-limit', 'ratelimit-remaining'];\n      const foundRateLimitHeaders = rateLimitHeaders.filter(h => respHeaders[h]);\n      if (foundRateLimitHeaders.length > 0) {\n        const headerValues = foundRateLimitHeaders.map(h => `${h}: ${respHeaders[h][0]}`).join(', ');\n        detail += `\\nRate-limit headers present: ${headerValues}\\nVerify whether rate limiting applies per-query or per-request — batching may bypass per-request limits.`;\n      } else {\n        detail += '\\nNo rate-limit headers detected — endpoint may have no rate limiting at all.';\n      }\n\n      // Check if response is also an array (confirms batching is processed)\n      const trimmedResp = respBody.trim();\n      if (trimmedResp.startsWith('[{') || trimmedResp.startsWith('[ {')) {\n        detail += '\\nResponse is an array of results, confirming the server processes batched queries.';\n        findings.push({\n          title: 'DETECT: GraphQL Batching Accepted',\n          detail,\n          confidence: 'High',\n          slug: 'accepted',\n        });\n      } else {\n        findings.push({\n          title: 'DETECT: GraphQL Batching Attempted',\n          detail,\n          confidence: 'Medium',\n          slug: 'attempted',\n        });\n      }\n    }\n  }\n\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-graphql-batching:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Send a batched array of login mutations to test rate-limit bypass, and verify authorization enforcement per-query vs per-request\\nSkill: ~/.claude/skills/graphql-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "GraphQL Batching Abuse",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(graphql|gql)\" OR resp.raw.cont:\"__typename\" OR resp.raw.cont:\"application/json\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "a7c3e1f4-9b2d-4a8e-b6f1-3c5d7e9a0b2f",
+  "kind": "passive",
+  "name": "GraphQL Batching Abuse"
+}

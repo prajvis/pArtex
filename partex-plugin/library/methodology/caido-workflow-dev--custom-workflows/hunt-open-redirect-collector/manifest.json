@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects redirect responses where Location header points to a different host, plus meta refresh and JS redirects to external domains",
+  "id": "hunt-open-redirect-collector",
+  "name": "Open Redirect Collector",
+  "version": "1.0.0"
+}

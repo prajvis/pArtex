@@ -1,0 +1,8 @@
+{
+  "author": { "name": "OpenHunt" },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects shell/interpreter error patterns in responses and command-injection-prone parameter names with suspicious values",
+  "id": "hunt-command-injection-indicators",
+  "name": "Command Injection Indicators",
+  "version": "1.0.0"
+}

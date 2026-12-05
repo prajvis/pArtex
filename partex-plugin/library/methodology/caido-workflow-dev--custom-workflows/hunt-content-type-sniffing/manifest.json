@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects responses missing X-Content-Type-Options nosniff that serve user-influenced content enabling MIME-type confusion attacks",
+  "id": "hunt-content-type-sniffing",
+  "name": "Content-Type Sniffing",
+  "version": "1.0.0"
+}

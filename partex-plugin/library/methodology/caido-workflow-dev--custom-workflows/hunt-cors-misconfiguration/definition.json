@@ -1,0 +1,185 @@
+{
+  "description": "Detects CORS misconfigurations including wildcard with credentials, origin reflection, null origin trust, and missing CORS on credentialed API endpoints",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: CORS Misconfiguration Detector\n * ID: hunt-cors-misconfiguration\n * Category: SSRF & Request Manipulation\n * Colour: #f97316\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/cross-site-request-forgery/\n * Community overlap: none (standalone CORS misconfiguration detector)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  const acao = respHeaders['access-control-allow-origin']?.[0] ?? '';\n  const acac = (respHeaders['access-control-allow-credentials']?.[0] ?? '').toLowerCase();\n  const acam = (respHeaders['access-control-allow-methods']?.[0] ?? '').toLowerCase();\n  const requestOrigin = reqHeaders['origin']?.[0] ?? '';\n  const hasCredentials = acac === 'true';\n\n  const findings = [];\n\n  // --- Detection 1: Wildcard with credentials ---\n  if (acao === '*' && hasCredentials) {\n    findings.push({\n      title: 'DETECT: CORS Wildcard with Credentials',\n      detail: `Access-Control-Allow-Origin: *\\nAccess-Control-Allow-Credentials: true\\nThis combination is technically invalid per spec but some servers send it — browsers should reject it, but intermediary caches or non-browser clients may not`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: Origin reflection with credentials ---\n  if (requestOrigin && acao === requestOrigin && hasCredentials) {\n    // Check if origin is not same-site\n    const originHost = (() => {\n      try { return new URL(requestOrigin).hostname; } catch (_) { return ''; }\n    })();\n    if (originHost && originHost.toLowerCase() !== host.toLowerCase()) {\n      findings.push({\n        title: 'DETECT: CORS Origin Reflection with Credentials',\n        detail: `Request Origin: ${requestOrigin}\\nResponse ACAO: ${acao}\\nAccess-Control-Allow-Credentials: true\\nThe server reflects the request Origin header directly — any origin can read credentialed responses`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 3: Null origin with credentials ---\n  if (acao.toLowerCase() === 'null' && hasCredentials) {\n    findings.push({\n      title: 'DETECT: CORS Null Origin Trusted with Credentials',\n      detail: `Access-Control-Allow-Origin: null\\nAccess-Control-Allow-Credentials: true\\nNull origin can be exploited via sandboxed iframes (sandbox attribute without allow-same-origin)`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 4: Subdomain trust with credentials ---\n  if (acao && hasCredentials && acao !== '*' && acao.toLowerCase() !== 'null') {\n    const acaoHost = (() => {\n      try { return new URL(acao).hostname; } catch (_) { return ''; }\n    })();\n    if (acaoHost) {\n      const hostParts = host.toLowerCase().split('.');\n      const acaoParts = acaoHost.toLowerCase().split('.');\n      // Check if ACAO host is a subdomain of request host or vice versa (but not exact match)\n      const hostRoot = hostParts.slice(-2).join('.');\n      const acaoRoot = acaoParts.slice(-2).join('.');\n      if (hostRoot === acaoRoot && acaoHost.toLowerCase() !== host.toLowerCase()) {\n        findings.push({\n          title: 'DETECT: CORS Subdomain Trust with Credentials',\n          detail: `Access-Control-Allow-Origin: ${acao}\\nRequest host: ${host}\\nAccess-Control-Allow-Credentials: true\\nSubdomain trust — if any subdomain is compromised (e.g., via XSS), it can read credentialed responses from this endpoint`,\n          confidence: 'Medium',\n        });\n      }\n    }\n  }\n\n  // --- Detection 5: Dangerous methods with overly permissive origin ---\n  if (acam && (acao === '*' || (requestOrigin && acao === requestOrigin))) {\n    const dangerousMethods = ['put', 'delete', 'patch'];\n    const allowedDangerous = dangerousMethods.filter(m => acam.includes(m));\n    if (allowedDangerous.length > 0) {\n      findings.push({\n        title: 'DETECT: CORS Allows Dangerous Methods with Permissive Origin',\n        detail: `Access-Control-Allow-Origin: ${acao}\\nAccess-Control-Allow-Methods: ${acam}\\nDangerous methods allowed: ${allowedDangerous.join(', ').toUpperCase()}\\nState-changing methods combined with permissive origin may allow cross-origin attacks`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-cors-misconfig:${host}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Craft a cross-origin request from an attacker-controlled page to confirm credential inclusion and data exfiltration\\nSkill: ~/.claude/skills/cross-site-request-forgery/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "CORS Misconfiguration Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"Access-Control-Allow-Origin\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "74401198-2c3d-4aa7-925a-73f605d32952",
+  "kind": "passive",
+  "name": "CORS Misconfiguration Detector"
+}

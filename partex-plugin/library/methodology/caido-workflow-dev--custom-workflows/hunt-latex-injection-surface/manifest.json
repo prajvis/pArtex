@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects LaTeX injection surfaces: TeX compiler errors in responses, PDF generation endpoints, LaTeX control sequences in requests, and rendering endpoint patterns",
+  "id": "hunt-latex-injection-surface",
+  "name": "LaTeX Injection Surface",
+  "version": "1.0.0"
+}

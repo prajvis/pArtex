@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Maps Google API authentication primitives in traffic: X-Goog-Api-Key, SAPISIDHASH, ya29 bearer tokens, X-Goog-Spatula attestation, internal hosts (clients6, sandbox, -pa), and WWW-Authenticate scope leaks",
+  "id": "hunt-google-api-attack-surface",
+  "name": "Google API Attack Surface Mapper",
+  "version": "1.0.0"
+}

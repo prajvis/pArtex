@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects cloud provider error pages indicating unclaimed resources vulnerable to subdomain takeover",
+  "id": "hunt-subdomain-takeover",
+  "name": "Subdomain Takeover Indicators",
+  "version": "1.0.0"
+}

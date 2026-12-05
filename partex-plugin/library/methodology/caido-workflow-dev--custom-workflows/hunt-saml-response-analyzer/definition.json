@@ -1,0 +1,185 @@
+{
+  "description": "Analyzes SAML responses for signature issues, unsigned assertions, parser fingerprints, metadata exposure, and XML injection vectors",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: SAML Response Analyzer\n * ID: hunt-saml-response-analyzer\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/oauth-misconfiguration/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n  const query = request.getQuery() ?? '';\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // --- Detection 1: SAML endpoint paths ---\n  const samlPathRe = /\\/(saml|saml2|SAML|SAML2)\\/(login|acs|sso|sls|logout|metadata|idp|sp|SSOService|SingleSignOnService|AssertionConsumerService)/i;\n  const samlAltPathRe = /\\/(adfs\\/ls|simplesaml|auth\\/saml|sso\\/saml|saml\\/callback|saml\\/consume)/i;\n  if (samlPathRe.test(path) || samlAltPathRe.test(path)) {\n    findings.push({\n      slug: 'saml-endpoint',\n      title: 'DETECT: SAML Endpoint',\n      detail: `SAML endpoint detected: ${path}\\nStatus: ${code}\\nMethod: ${method}\\nTest for: signature wrapping, assertion manipulation, XML injection`,\n    });\n  }\n\n  // --- Detection 2: SAMLRequest/SAMLResponse in POST body or URL params ---\n  const hasSamlInBody = /SAMLResponse=|SAMLRequest=/i.test(reqBody);\n  const hasSamlInQuery = /SAMLResponse=|SAMLRequest=/i.test(query);\n  if (hasSamlInBody || hasSamlInQuery) {\n    let samlData = '';\n    let location = hasSamlInBody ? 'POST body' : 'URL parameter';\n\n    // Try to extract and decode the SAML payload for analysis\n    const samlMatch = (hasSamlInBody ? reqBody : query).match(/SAMLResponse=([^&]+)/i);\n    if (samlMatch) {\n      try {\n        samlData = atob(decodeURIComponent(samlMatch[1]));\n      } catch (e) {\n        samlData = '';\n      }\n    }\n\n    findings.push({\n      slug: 'saml-response',\n      title: 'DETECT: SAMLResponse in Request',\n      detail: `SAMLResponse detected in ${location}\\nPath: ${path}\\nSAML assertions present — test for signature bypass, assertion replay, and XML injection`,\n    });\n\n    // Sub-analysis of decoded SAML XML\n    if (samlData.length > 0) {\n      // Check for missing signature\n      if (!/<(ds:|saml:|saml2:)?Signature[\\s>]/i.test(samlData)) {\n        findings.push({\n          slug: 'unsigned-assertion',\n          title: 'DETECT: Unsigned SAML Assertion',\n          detail: `SAML response lacks XML signature element\\nPath: ${path}\\nHigh severity: unsigned assertions may be freely modified — test assertion forgery`,\n        });\n      }\n\n      // Check for multiple assertion blocks\n      const assertionCount = (samlData.match(/<(saml|saml2):Assertion[\\s>]/gi) || []).length;\n      if (assertionCount > 1) {\n        findings.push({\n          slug: 'multi-assertion',\n          title: 'DETECT: Multiple SAML Assertions',\n          detail: `${assertionCount} assertion blocks in SAML response\\nPath: ${path}\\nTest signature wrapping: one signed + one forged assertion`,\n        });\n      }\n\n      // Check for XML comment in NameID\n      if (/NameID[^>]*>.*<!--/i.test(samlData)) {\n        findings.push({\n          slug: 'nameid-comment',\n          title: 'DETECT: XML Comment in SAML NameID',\n          detail: `XML comment found inside NameID element\\nPath: ${path}\\nTest for comment truncation — parser may ignore text after comment boundary`,\n        });\n      }\n\n      // Check for XSLT transform\n      if (/Transform.*Algorithm.*XSLT/i.test(samlData) || /xsl:stylesheet/i.test(samlData)) {\n        findings.push({\n          slug: 'xslt-injection',\n          title: 'DETECT: XSLT in SAML Response',\n          detail: `XSLT transform detected in SAML XML\\nPath: ${path}\\nTest for XSLT injection leading to SSRF or RCE`,\n        });\n      }\n\n      // Check for NotBefore/NotOnOrAfter timing attributes\n      const notBeforeMatch = samlData.match(/NotBefore=\"([^\"]+)\"/i);\n      const notOnOrAfterMatch = samlData.match(/NotOnOrAfter=\"([^\"]+)\"/i);\n      if (notBeforeMatch || notOnOrAfterMatch) {\n        findings.push({\n          slug: 'saml-timing',\n          title: 'DETECT: SAML Assertion Timing Attributes',\n          detail: `Timing constraints found: ${notBeforeMatch ? 'NotBefore=' + notBeforeMatch[1] : ''} ${notOnOrAfterMatch ? 'NotOnOrAfter=' + notOnOrAfterMatch[1] : ''}\\nPath: ${path}\\nTest for: assertion replay outside validity window, clock skew tolerance`,\n        });\n      }\n\n      // Check NameID format\n      const nameIdMatch = samlData.match(/NameID[^>]*Format=\"([^\"]+)\"/i);\n      if (nameIdMatch) {\n        findings.push({\n          slug: 'nameid-format',\n          title: 'DETECT: SAML NameID Format',\n          detail: `NameID Format: ${nameIdMatch[1]}\\nPath: ${path}\\nTest for: NameID manipulation, format mismatch between IdP and SP`,\n        });\n      }\n    }\n  }\n\n  // --- Detection 3: SAML metadata endpoint ---\n  if (/\\/(saml|saml2)\\/(metadata|sp|idp)/i.test(path) && code >= 200 && code < 300) {\n    if (respBody.includes('EntityDescriptor') || respBody.includes('SPSSODescriptor') || respBody.includes('IDPSSODescriptor')) {\n      findings.push({\n        slug: 'saml-metadata',\n        title: 'DETECT: SAML Metadata Exposed',\n        detail: `SAML metadata accessible: ${path}\\nEntityDescriptor found in response\\nReview for: WantAssertionsSigned setting, consumer service URLs, signing certificates`,\n      });\n\n      // Check WantAssertionsSigned=false\n      if (/WantAssertionsSigned\\s*=\\s*[\"']?false/i.test(respBody)) {\n        findings.push({\n          slug: 'want-assertions-unsigned',\n          title: 'DETECT: WantAssertionsSigned=false in Metadata',\n          detail: `SAML metadata indicates unsigned assertions accepted\\nPath: ${path}\\nHigh severity: SP does not require signed assertions — test assertion forgery`,\n        });\n      }\n    }\n  }\n\n  // --- Detection 4: SAML error messages revealing parser info ---\n  if (code >= 400 || (code >= 200 && code < 300 && respBody.length < 10000)) {\n    const parserPatterns = [\n      { re: /Santuario|xmlsec|org\\.apache\\.xml\\.security/i, name: 'Java Santuario', cve: 'CVE-2013-4152' },\n      { re: /pysaml2|saml2\\.response/i, name: 'pysaml2', cve: 'CVE-2021-21239' },\n      { re: /xmlsec1|xmlSecDSigCtx/i, name: 'xmlsec1', cve: 'CVE-2017-1000061' },\n      { re: /OneLogin|ruby-saml/i, name: 'ruby-saml', cve: 'CVE-2024-45409' },\n      { re: /SimpleSAMLphp|simplesaml/i, name: 'SimpleSAMLphp', cve: 'Multiple CVEs' },\n      { re: /Shibboleth/i, name: 'Shibboleth', cve: '' },\n    ];\n\n    for (const { re, name, cve } of parserPatterns) {\n      if (re.test(respBody)) {\n        findings.push({\n          slug: `parser-${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,\n          title: `DETECT: SAML Parser Disclosed (${name})`,\n          detail: `SAML implementation identified: ${name}${cve ? ' (' + cve + ')' : ''}\\nPath: ${path}\\nCheck for known vulnerabilities in this SAML library`,\n        });\n        break;\n      }\n    }\n\n    // Check for XML dump in error response\n    if (/<saml[2]?:(Assertion|Response|Issuer)/i.test(respBody) && code >= 400) {\n      findings.push({\n        slug: 'xml-dump-error',\n        title: 'DETECT: SAML XML Leaked in Error Response',\n        detail: `Error response contains SAML XML fragments\\nPath: ${path}\\nStatus: ${code}\\nLeaked XML may reveal assertion structure, signing methods, and attribute names`,\n      });\n    }\n  }\n\n  // --- Detection 5: ADFS / Keycloak / Okta SAML endpoints ---\n  if (/\\/adfs\\/(ls|services|oauth2)/i.test(path)) {\n    findings.push({\n      slug: 'adfs',\n      title: 'DETECT: ADFS SAML Endpoint',\n      detail: `Microsoft ADFS endpoint detected: ${path}\\nTest for: token signing certificate extraction, relay state manipulation, SAML token bypass`,\n    });\n  }\n\n  if (/\\/auth\\/realms\\/[^/]+\\/protocol\\/saml/i.test(path)) {\n    findings.push({\n      slug: 'keycloak-saml',\n      title: 'DETECT: Keycloak SAML Endpoint',\n      detail: `Keycloak SAML endpoint detected: ${path}\\nTest for: realm enumeration, SAML assertion manipulation, admin console access`,\n    });\n  }\n\n  if (/\\.okta\\.com.*\\/sso\\/saml/i.test(`${host}${path}`)) {\n    findings.push({\n      slug: 'okta-saml',\n      title: 'DETECT: Okta SAML Endpoint',\n      detail: `Okta SAML SSO endpoint detected: ${path}\\nTest for: SAML response manipulation, session fixation, IdP-initiated flow abuse`,\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-saml-response-analyzer:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nNext step: Intercept SAML flow, decode assertions, test signature validation and assertion manipulation\\nSkill: ~/.claude/skills/oauth-misconfiguration/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "SAML Response Analyzer",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(saml|saml2|SAML|adfs/ls|simplesaml|auth/saml|sso/saml)\" OR req.raw.regex:\"(?i)(SAMLRequest|SAMLResponse)=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "d8b3e2f4-95ca-4e7d-bf63-0a4c82e19f5b",
+  "kind": "passive",
+  "name": "SAML Response Analyzer"
+}

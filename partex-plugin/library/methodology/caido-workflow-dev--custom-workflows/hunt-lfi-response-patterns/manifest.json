@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects LFI and file inclusion indicators: PHP errors, source disclosure, PDF generation surfaces, and PHP wrapper patterns",
+  "id": "hunt-lfi-response-patterns",
+  "name": "LFI / File Inclusion Response Patterns",
+  "version": "1.0.0"
+}

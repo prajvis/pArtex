@@ -1,0 +1,185 @@
+{
+  "description": "Detects HTTP/2 and HTTP/3 protocol support indicators including Alt-Svc headers, connection coalescing risk factors, proxy layer signals, and QUIC support",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: HTTP/2 Connection Surface\n * ID: hunt-http2-connection-surface\n * Category: Infrastructure (Derived)\n * Colour: #3b82f6\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/reverse-proxy-misconfiguration/\n * Community overlap: none\n */\n/**\n * Tracking / analytics cookie names — exclude wildcard-Domain check below.\n * Tracking cookies routinely use wildcard domains by design; flagging them\n * as connection-coalescing surface is pure noise.\n */\nconst TRACKING_COOKIE_RE = /^(?:_ga(?:_[A-Z0-9]+)?|_gid|_gat(?:_.+)?|_gcl_(?:au|aw|dc|gb|ha)|AMP_TOKEN|__gads|__gpi|__gpi_optout|test_cookie|_dc_gtm_[A-Za-z0-9_-]+|__utm[a-z_]*|_fbp|_fbc|fr|IDE|DSID|FLC|AID|TAID|NID|MUID|_clck|_clsk|ANONCHK|_uetsid|_uetvid|SRM_B|_uetmsclkid|_hjSessionUser_[A-Za-z0-9]+|_hjSession_[A-Za-z0-9]+|_hjid|_hjFirstSeen|_hjAbsoluteSessionInProgress|_hjIncludedInSample|_hjTLDTest|_hjSessionRejected|bcookie|bscookie|lidc|UserMatchHistory|AnalyticsSyncHistory|li_(?:gc|mc|sugr|alerts)|personalization_id|guest_id|_twitter_sess|_pin_unauth|_pinterest_sess|_pinterest_cm|ttwid|_ttp|_tt_enable_cookie|__cf_bm|__cfduid|__cfwaitingroom|_pk_(?:id|ses|ref|cvar|hsr)\\.[A-Za-z0-9._]+|_ym_(?:uid|d|isad|visorc(?:_[a-z0-9]+)?|metrika_enabled)|yabs-sid|ajs_anonymous_id|ajs_user_id|ajs_group_id|mp_[a-f0-9]+_mixpanel|optimizelyEndUserId|optimizelyBuckets|optimizelyPendingLogEvents|amplitude_id(?:_[a-z0-9_]+)?|AMP_[A-Z0-9_]+|_ce\\.(?:s|gtldge|irv|clock_event|clock_data)|intercom-(?:id|session|device-id)-[A-Za-z0-9]+|s_(?:cc|sq|vi|fid|nr|ppv)|__hssc|__hssrc|__hstc|hubspotutk|__qca|_scor_uid|tk_(?:ai|qs|lr|or|r3d))$/i;\n\nfunction isTrackingCookie(name) {\n  return TRACKING_COOKIE_RE.test(name);\n}\n\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  // Helper: get first value of a header (case-insensitive keys already normalised by Caido)\n  const h = (name) => (respHeaders[name.toLowerCase()]?.[0] ?? '').toLowerCase();\n  const hRaw = (name) => respHeaders[name.toLowerCase()]?.[0] ?? '';\n\n  const indicators = [];\n\n  // --- A) HTTP/2 support indicators ---\n  const altSvc = hRaw('alt-svc');\n  if (altSvc) {\n    if (/\\bh3\\b/i.test(altSvc)) {\n      indicators.push('Alt-Svc: h3 — HTTP/3 (QUIC) advertised; removes IP-match requirement for connection coalescing, expanding attack surface');\n    } else if (/\\bh2\\b/i.test(altSvc)) {\n      indicators.push('Alt-Svc: h2 — HTTP/2 support advertised via Alt-Svc header');\n    }\n  }\n\n  const upgrade = h('upgrade');\n  if (upgrade.includes('h2c') || upgrade.includes('h2')) {\n    indicators.push('Upgrade: h2/h2c — server is offering HTTP/2 upgrade from HTTP/1.1 cleartext');\n  }\n\n  // --- B) Connection coalescing risk factors ---\n  // Wildcard TLS domain combined with HTTP/2 support\n  const setCookieHeaders = respHeaders['set-cookie'] ?? [];\n  for (const cookieVal of setCookieHeaders) {\n    const nameMatch = cookieVal.match(/^([^=]+)=/);\n    const cookieName = nameMatch ? nameMatch[1].trim() : '';\n    if (isTrackingCookie(cookieName)) continue; // skip tracking cookies — wildcard Domain is normal for them\n    if (/Domain=\\.[a-z0-9-]+\\.[a-z]{2,}/i.test(cookieVal) && (altSvc && /\\bh2\\b/i.test(altSvc))) {\n      const domainMatch = cookieVal.match(/Domain=(\\.[a-z0-9.-]+)/i);\n      const domain = domainMatch ? domainMatch[1] : 'wildcard domain';\n      indicators.push(`Set-Cookie with wildcard Domain (${domain}) + HTTP/2 — connection coalescing surface: browsers may reuse a single HTTP/2 connection for multiple origins sharing the wildcard TLS cert`);\n      break;\n    }\n  }\n\n  // --- C) Proxy layer indicators ---\n  const serverHeader = h('server');\n  if (serverHeader.includes('envoy')) {\n    indicators.push('Server: envoy — Envoy proxy detected; common in connection coalescing and routing misconfiguration scenarios');\n  }\n\n  const viaHeader = hRaw('via');\n  if (viaHeader && altSvc && /\\bh2\\b/i.test(altSvc)) {\n    indicators.push(`Via: ${viaHeader} + HTTP/2 — proxy-terminated HTTP/2 connection; downstream proxy may strip or mishandle HTTP/2 framing`);\n  }\n\n  const cfRay = hRaw('CF-Ray') || hRaw('cf-ray');\n  const xCdn = hRaw('X-CDN') || hRaw('x-cdn');\n  if ((cfRay || xCdn) && altSvc && /\\bh3\\b/i.test(altSvc)) {\n    const cdnLabel = cfRay ? 'Cloudflare (CF-Ray)' : 'CDN (X-CDN)';\n    indicators.push(`${cdnLabel} + Alt-Svc: h3 — CDN-terminated HTTP/2 with QUIC support; connection coalescing risk applies across CDN edge nodes`);\n  }\n\n  // --- D) HTTP/2-specific features ---\n  // Alt-Svc with h3=\":443\" specifically (QUIC, removes IP-match requirement)\n  if (/h3=\":443\"/i.test(altSvc)) {\n    indicators.push('Alt-Svc: h3=\":443\" — QUIC on port 443; HTTP/3 connection coalescing does not require IP address matching, significantly expanding coalescing attack surface');\n  }\n\n  // :status pseudo-header presence (HTTP/2 binary framing — unusual to see in HTTP/1.1 proxied responses)\n  if (respHeaders[':status']) {\n    indicators.push(':status pseudo-header present in response — HTTP/2 binary framing indicator; suggests direct HTTP/2 connection or proxy that leaks framing metadata');\n  }\n\n  if (indicators.length === 0) return;\n\n  // --- Create single per-host finding ---\n  const dedupeKey = `detect:hunt-http2:${host}`;\n\n  const indicatorList = indicators.map((ind, i) => `${i + 1}. ${ind}`).join('\\n');\n  const hasH3 = /\\bh3\\b/i.test(altSvc);\n  const confidence = hasH3 || indicators.length >= 3 ? 'High' : 'Medium';\n\n  await sdk.findings.create({\n    title: 'DETECT: HTTP/2 Connection Surface',\n    description: `Host: ${host}\\nConfidence: ${confidence}\\nHTTP/2 or HTTP/3 support detected with potential connection coalescing or protocol-level attack surface:\\n\\n${indicatorList}\\n\\nNext step: Enumerate other subdomains sharing the same TLS certificate and test whether HTTP/2 connection coalescing allows cross-origin request injection. Review CONTINUATION flood (CVE-2023-44487) exposure and proxy-layer HTTP/2 downgrade handling.\\nSkill: ~/.claude/skills/reverse-proxy-misconfiguration/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "HTTP/2 Connection Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(alt-svc:|upgrade:.*h2|x-cdn|cf-ray|x-served-by|x-amz-cf|server:)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "b42d35bb-ae19-4491-9f12-3c90e9580777",
+  "kind": "passive",
+  "name": "HTTP/2 Connection Surface"
+}

@@ -1,0 +1,245 @@
+---
+name: recon-active-network
+description: >
+  Active network reconnaissance: host discovery, port scanning, service
+  fingerprinting, banner grabbing, and OS detection. Use at the start of
+  any engagement to map live hosts and open attack surface.
+  Triggers: port scan, nmap, masscan, rustscan, service fingerprinting,
+  network enumeration, host discovery, banner grabbing.
+version: 1.0.0
+---
+
+# Active Network Reconnaissance
+
+## Philosophy
+The goal is *surgical precision, not noise*. A real operator knows:
+- Default Nmap (top 1000 ports) will miss services — always full-scan in pentests
+- UDP is invisible to most scanners — never skip it on key targets
+- Version banners lie — always cross-validate with behavior (NSE scripts, manual probes)
+- Scanning through a pivot breaks most scan types — switch to TCP connect + proxychains
+- Every scan leaves logs — match your aggression to your OPSEC requirements
+
+---
+
+## Phase 1 — Fast Host Discovery (External)
+
+### ICMP (fastest, most filtered)
+```bash
+fping -g 10.10.10.0/24 --alive 2>/dev/null
+nmap -PE -PM -PP -sn -n 10.10.10.0/24 -oA host_discovery
+```
+
+### TCP Host Discovery with masscan (fastest for large ranges)
+```bash
+# Top 20 TCP ports across a /24 — finishes in <1 minute
+masscan -p20,21-23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080 \
+  10.10.10.0/24 --rate=1000 -oL masscan_hosts.txt
+
+# Web services only
+masscan -p80,443,8000-8100,8443 10.10.10.0/24 --rate=5000
+```
+
+### Internal — ARP Discovery (most reliable on LAN)
+```bash
+nmap -sn 10.10.10.0/24         # ARP requests — fastest on local segment
+netdiscover -r 10.10.10.0/24   # Passive + active ARP
+arp-scan -l                    # Local segment only
+```
+
+---
+
+## Phase 2 — Port Scanning
+
+### Quick Scan (Top 1000, good for triage)
+```bash
+nmap -sV -sC -O -T4 -n -Pn -oA fastscan <TARGET>
+```
+
+### Full TCP Port Scan (mandatory on pentests — never skip)
+```bash
+# Fast but thorough
+nmap -sV -sC -O -T4 -n -Pn -p- -oA fulltcp <TARGET>
+
+# Slower, avoids IDS detection artifacts from T4
+nmap -sV -sC -O -p- -n -Pn -oA fullscan_slow <TARGET>
+
+# masscan first → nmap targeted (fastest methodology)
+masscan -p1-65535 <TARGET> --rate=10000 -oL masscan_full.txt
+# Parse masscan output → feed open ports to nmap for service scan
+ports=$(grep "open" masscan_full.txt | awk '{print $3}' | tr '\n' ',' | sed 's/,$//')
+nmap -sV -sC -p "$ports" -n -Pn -oA targeted_nmap <TARGET>
+```
+
+### UDP Scan (slow but critical — DNS, SNMP, NFS, TFTP hide here)
+```bash
+# Fast top-100 UDP
+nmap -sU -sV --version-intensity 0 -n -F -T4 -oA udp_fast <TARGET>
+
+# Top 1000 UDP with scripts
+nmap -sU -sV -sC -n -F -T4 -oA udp_full <TARGET>
+
+# For /24 range — udp-proto-scanner is faster
+./udp-proto-scanner.pl 10.10.10.0/24
+```
+
+---
+
+## Phase 3 — Service Fingerprinting & Banner Grabbing
+
+### Nmap Version + Default Scripts (essential combo)
+```bash
+nmap -sV -sC -p <PORTS> -n -Pn -oA service_enum <TARGET>
+```
+
+### Manual Banner Grabbing (when Nmap version is wrong/uncertain)
+```bash
+# Raw banner grab
+nc -nv <TARGET> <PORT>
+# SSL service banner
+openssl s_client -connect <TARGET>:443 </dev/null 2>/dev/null | head -20
+# HTTP banner
+curl -s -I http://<TARGET>/ | head -10
+# SSH banner
+ssh -o "StrictHostKeyChecking no" <TARGET> 2>&1 | head -5
+```
+
+### Key NSE Scripts for Fingerprinting
+```bash
+# FTP — check anonymous login and bounce
+nmap --script=ftp-anon,ftp-bounce -p21 <TARGET>
+
+# SMB — version + shares + vuln check
+nmap --script=smb-os-discovery,smb-security-mode,smb2-security-mode,smb-enum-shares -p445 <TARGET>
+
+# HTTP — full web fingerprint
+nmap --script=http-title,http-server-header,http-methods,http-auth-finder -p80,443,8080 <TARGET>
+
+# SMTP — user enumeration via VRFY/EXPN
+nmap --script=smtp-enum-users,smtp-commands -p25,465,587 <TARGET>
+
+# SNMP — community string brute force
+nmap --script=snmp-brute,snmp-info -sU -p161 <TARGET>
+
+# MySQL/MSSQL enumeration
+nmap --script=mysql-info,ms-sql-info -p3306,1433 <TARGET>
+```
+
+### OS Detection
+```bash
+nmap -O --osscan-guess -n -Pn <TARGET>
+# If results are ambiguous: need at least 1 open + 1 closed port for accuracy
+nmap -O --osscan-guess --osscan-limit -n -Pn <TARGET>
+```
+
+---
+
+## Phase 4 — Scanning Through Pivots
+
+### ProxyChains + Metasploit SOCKS Proxy
+```bash
+# Step 1: In msfconsole (after routing through session)
+use auxiliary/server/socks4a
+set SRVPORT 1080
+exploit -j
+
+# Step 2: Edit /etc/proxychains.conf
+# socks4  127.0.0.1 1080
+
+# Step 3: Nmap through proxy — MUST use -sT and -Pn (SYN scan doesn't work through SOCKS)
+proxychains nmap -Pn -sT -sV -p 22,80,445,3389 <INTERNAL_TARGET>
+```
+
+### Cobalt Strike Pivot Scanning
+```bash
+# Beacon console — internal port scan
+portscan <IP_RANGE> <PORTS> <DISCOVERY_TYPE> <MAX_SOCKETS>
+# e.g.: portscan 192.168.1.0/24 1-1024 arp 1024
+
+# SOCKS proxy through beacon
+socks <PORT>    # Start SOCKS4a server on team server
+socks stop      # Stop it
+
+# Then: proxychains nmap -Pn -sT <target> from attack box
+```
+
+---
+
+## Phase 5 — IDS/Firewall Evasion
+
+### Timing & Rate Control
+```bash
+# Paranoid (slow, stealthy)
+nmap -T0 -sS <TARGET>
+
+# Polite (avoid flooding services)
+nmap -T2 -sS <TARGET>
+
+# Throttle rate explicitly
+nmap --max-rate 10 --scan-delay 1s <TARGET>
+```
+
+### Packet Fragmentation + Decoys
+```bash
+# Fragment packets (breaks IDS pattern matching)
+nmap -f -sS <TARGET>
+
+# Decoys — add fake source IPs (your real IP hidden among decoys)
+nmap -D RND:10 <TARGET>
+nmap -D 1.2.3.4,5.6.7.8,ME <TARGET>
+
+# Spoof source port (exploit firewall rules that allow port 53/80)
+nmap --source-port 53 <TARGET>
+nmap -g 80 <TARGET>
+
+# MAC spoofing (LAN only)
+nmap --spoof-mac Apple <TARGET>
+```
+
+---
+
+## MITRE ATT&CK Mapping
+
+| Technique | ATT&CK ID |
+|-----------|-----------|
+| Network Service Discovery | T1046 |
+| Remote System Discovery | T1018 |
+| OS Fingerprinting | T1082 |
+| Active Scanning: Port Scanning | T1595.001 |
+| Active Scanning: Vulnerability Scanning | T1595.002 |
+
+---
+
+## Pitfalls
+
+1. **Default top-1000 scan misses critical services.** Always do `-p-` on targeted hosts. SSH on 2222, RDP on 3388, Jenkins on 8080 — all missed by default.
+
+2. **UDP `open|filtered` is NOT a dead end.** Probe manually: `snmpwalk -v1 -c public <TARGET>`, `dig @<TARGET> version.bind CHAOS TXT`, `tftp <TARGET>`.
+
+3. **`-sV` can crash fragile services.** SCADA, custom daemons, legacy hardware. Scope this with the client. Run `-sV` on specific ports only when needed.
+
+4. **Banners lie.** Admins patch software but don't update banners. Cross-validate version with behavior via NSE scripts or manual CVE PoC testing.
+
+5. **Pivot scanning: `-sS` doesn't work through SOCKS.** Must use `-sT -Pn`. ProxyChains cannot forward raw/crafted packets.
+
+6. **masscan accuracy is lower than nmap.** masscan for speed/host discovery, nmap for accuracy and service ID. Always follow up masscan results with targeted nmap.
+
+7. **High thread counts kill Metasploit sessions.** Set THREADS to 5-10 (not default 24) when using MSF auxiliary scanners through an active session.
+
+---
+
+## OPSEC Notes
+
+- **Artifacts left:** SYN scans appear as half-open connections in firewall logs. `-sT` creates full TCP handshake entries. `-sV` sends recognizable banner-grabbing probe strings.
+- **Noise level:** masscan at default rates is extremely loud and trivially detected. Lower `--rate` to <100 for stealth operations. Nmap T4/T5 will trigger most IDS signatures.
+- **Defender visibility:** Blue team sees port sweep patterns, half-open connections, NSE probe strings in service logs. Source IP is logged unless decoys/spoofing are used.
+- **Low-noise alternative:** Start with passive recon (Shodan, Censys, crt.sh, DNS records) before any active scanning to minimize footprint.
+
+---
+
+## Detection Note (Blue Team)
+
+What a defender with proper tooling sees:
+- Firewall logs: bursts of SYN packets to sequential/varied ports from single source
+- IDS (Snort/Suricata): signatures `ET SCAN Nmap Scripting Engine`, `ET SCAN Masscan`
+- SIEM: >20 unique port connections from one IP within 60s = sweep signature
+- NetFlow: high fan-out from single source IP = discovery pattern

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects account registration and self sign-up pages by analysing URL paths, form fields, headings, OAuth providers, and login-to-registration links",
+  "id": "hunt-account-registration-surface",
+  "name": "Account Registration Surface Detector",
+  "version": "1.0.0"
+}

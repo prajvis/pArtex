@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects server-side template injection indicators: template engine error messages in responses and template syntax patterns in request parameters",
+  "id": "hunt-ssti-indicator",
+  "name": "SSTI Indicator",
+  "version": "1.0.0"
+}

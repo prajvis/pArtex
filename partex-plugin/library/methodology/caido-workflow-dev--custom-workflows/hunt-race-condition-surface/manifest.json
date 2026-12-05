@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects race condition surface including financial parameters, quantity manipulation, coupon redemption, OTP brute-force, missing idempotency keys, and TOCTOU indicators",
+  "id": "hunt-race-condition-surface",
+  "name": "Race Condition Surface",
+  "version": "1.0.0"
+}

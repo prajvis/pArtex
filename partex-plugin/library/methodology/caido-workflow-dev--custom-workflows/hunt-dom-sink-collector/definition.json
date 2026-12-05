@@ -1,0 +1,185 @@
+{
+  "description": "Detects dangerous DOM sinks paired with taint sources in JavaScript responses for DOM XSS discovery",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: DOM Sink Collector\n * ID: hunt-dom-sink-collector\n * Category: XSS & Client-Side\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/xss-injection/\n * Community overlap: owasptop25 (complements by analyzing JS response bodies for DOM XSS patterns rather than parameter names)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only scan JavaScript responses\n  if (\n    !respContentType.includes('text/javascript') &&\n    !respContentType.includes('application/javascript') &&\n    !respContentType.includes('application/x-javascript')\n  ) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Guard body size: skip if > 500KB\n  if (respBody.length > 500000) return;\n\n  // --- DOM Sink patterns ---\n  const sinkPatterns = [\n    { name: 'innerHTML', re: /\\.innerHTML\\s*=/ },\n    { name: 'outerHTML', re: /\\.outerHTML\\s*=/ },\n    { name: 'document.write(', re: /document\\.write\\s*\\(/ },\n    { name: 'document.writeln(', re: /document\\.writeln\\s*\\(/ },\n    { name: '.html(', re: /\\.html\\s*\\(/ },\n    { name: 'eval(', re: /\\beval\\s*\\(/ },\n    { name: 'Function(', re: /\\bFunction\\s*\\(/ },\n    { name: 'setTimeout( [string]', re: /setTimeout\\s*\\(\\s*[\"'`]/ },\n    { name: 'setInterval( [string]', re: /setInterval\\s*\\(\\s*[\"'`]/ },\n    { name: 'location.href =', re: /location\\.href\\s*=/ },\n    { name: 'location.assign(', re: /location\\.assign\\s*\\(/ },\n    { name: 'location.replace(', re: /location\\.replace\\s*\\(/ },\n  ];\n\n  // --- Taint source patterns ---\n  const sourcePatterns = [\n    { name: 'location.hash', re: /location\\.hash/ },\n    { name: 'location.search', re: /location\\.search/ },\n    { name: 'location.href', re: /location\\.href(?!\\s*=)/ },\n    { name: 'document.referrer', re: /document\\.referrer/ },\n    { name: 'window.name', re: /window\\.name/ },\n    { name: 'postMessage', re: /postMessage|addEventListener\\s*\\(\\s*['\"]message['\"]/ },\n  ];\n\n  const foundSinks = sinkPatterns.filter(s => s.re.test(respBody)).map(s => s.name);\n  const foundSources = sourcePatterns.filter(s => s.re.test(respBody)).map(s => s.name);\n\n  // Need at least one sink AND one source\n  if (foundSinks.length === 0 || foundSources.length === 0) return;\n\n  const dedupeKey = `detect:hunt-dom-sink-collector:${host}:${path}`;\n\n  await sdk.findings.create({\n    title: 'DETECT: DOM Sink + Taint Source in JS',\n    description: `Host: ${host}\\nPath: ${path}\\nSinks found: ${foundSinks.join(', ')}\\nSources found: ${foundSources.join(', ')}\\nJS response contains ${foundSinks.length} dangerous DOM sink(s) alongside ${foundSources.length} taint source(s), indicating potential DOM XSS.\\nNext step: Trace data flow from source to sink to confirm exploitability\\nSkill: ~/.claude/skills/xss-injection/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "DOM Sink Collector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)content-type: (text|application)/(javascript|ecmascript|x-javascript)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "c7e3a1f9-5b24-4d8a-9f61-3e7c8b2d4a10",
+  "kind": "passive",
+  "name": "DOM Sink Collector"
+}

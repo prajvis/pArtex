@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Identifies server technologies via headers, framework-specific cookies, error page templates, and meta generators",
+  "id": "hunt-tech-fingerprint",
+  "name": "Technology Fingerprinting",
+  "version": "1.0.0"
+}

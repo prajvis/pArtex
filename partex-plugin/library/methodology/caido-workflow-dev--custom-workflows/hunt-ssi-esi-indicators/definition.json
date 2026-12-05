@@ -1,0 +1,185 @@
+{
+  "description": "Detects SSI and ESI directives in responses, SSI file extensions, ESI capability headers, and caching infrastructure that enables ESI attacks",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: SSI / ESI Indicators\n * ID: hunt-ssi-esi-indicators\n * Category: Injection\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/server-side-include-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n\n  // --- Detection A: SSI directive patterns in response body ---\n  const ssiPatterns = [\n    { re: /<!--#include\\b/i, name: '<!--#include (SSI include directive)', severity: 'High', detail: 'SSI include directive found in response — confirms Server-Side Includes are active\\nTest for SSRF and file read via: <!--#include virtual=\"/etc/passwd\"-->' },\n    { re: /<!--#exec\\b/i, name: '<!--#exec (SSI exec directive)', severity: 'High', detail: 'SSI exec directive found in response — CRITICAL: confirms RCE-class SSI is active\\nTest for command execution via: <!--#exec cmd=\"id\"-->' },\n    { re: /<!--#echo\\b/i, name: '<!--#echo (SSI echo directive)', severity: 'High', detail: 'SSI echo directive found in response — confirms variable disclosure\\nTest: <!--#echo var=\"DOCUMENT_NAME\"--> <!--#echo var=\"DATE_LOCAL\"-->' },\n    { re: /<!--#printenv\\b/i, name: '<!--#printenv (SSI environment dump)', severity: 'High', detail: 'SSI printenv directive found — dumps all server environment variables including secrets\\nThis is a direct information disclosure vulnerability' },\n    { re: /<!--#set\\b/i, name: '<!--#set (SSI variable assignment)', severity: 'Medium', detail: 'SSI set directive found — SSI templating is active and accepting input\\nMay allow variable manipulation leading to injection' },\n    { re: /<!--#config\\b/i, name: '<!--#config (SSI configuration directive)', severity: 'Medium', detail: 'SSI config directive found — SSI is active and configuration can be influenced' },\n    { re: /\\[an error occurred while processing this directive\\]/i, name: 'SSI error (directive failed — SSI active)', severity: 'High', detail: 'Classic SSI error message — confirms SSI processing is enabled on server\\nSSI is active but directive failed; inject directives into user-controlled fields' },\n  ];\n\n  for (const { re, name, severity, detail } of ssiPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: SSI Directive in Response (${name})`,\n        detail,\n        confidence: severity,\n        slug: 'SSIDirective' + name.replace(/[^a-zA-Z0-9]/g, '').substring(0, 20),\n      });\n    }\n  }\n\n  // --- Detection B: ESI directive patterns in response body ---\n  const esiBodyPatterns = [\n    { re: /<esi:include\\b/i, name: '<esi:include (SSRF/data exfiltration)', severity: 'High', detail: 'ESI include directive in response — confirms ESI processing\\nTest for SSRF via: <esi:include src=\"http://internal-host/secret\"/>\\nExfiltrate cloud metadata: <esi:include src=\"http://169.254.169.254/latest/meta-data/\"/>' },\n    { re: /<esi:vars\\b/i, name: '<esi:vars (ESI variable expansion)', severity: 'High', detail: 'ESI vars directive in response — variable expansion active\\nTest for header injection via ESI variable references' },\n    { re: /<esi:assign\\b/i, name: '<esi:assign (ESI assignment)', severity: 'Medium', detail: 'ESI assign directive found — ESI templating engine active and accepting assignments' },\n    { re: /<esi:try\\b/i, name: '<esi:try (ESI try block)', severity: 'Medium', detail: 'ESI try/catch directive found — ESI error-handling templates active' },\n    { re: /<esi:choose\\b/i, name: '<esi:choose (ESI conditional)', severity: 'Medium', detail: 'ESI conditional logic found — ESI template execution confirmed' },\n    { re: /<esi:when\\b/i, name: '<esi:when (ESI when clause)', severity: 'Medium', detail: 'ESI when clause found — ESI conditional logic active' },\n    { re: /<esi:debug\\b/i, name: '<esi:debug (ESI debug output)', severity: 'High', detail: 'ESI debug directive — may expose internal ESI context, variables, and secrets\\nDirect information disclosure in ESI-enabled proxy layer' },\n    { re: /<!--esi\\b/i, name: '<!--esi (ESI comment syntax)', severity: 'Medium', detail: 'ESI comment syntax found in response — ESI is active in the proxy/cache layer\\nTest for blind ESI injection via comment-wrapped payloads' },\n  ];\n\n  for (const { re, name, severity, detail } of esiBodyPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: ESI Directive in Response (${name})`,\n        detail,\n        confidence: severity,\n        slug: 'ESIDirective' + name.replace(/[^a-zA-Z0-9]/g, '').substring(0, 20),\n      });\n    }\n  }\n\n  // --- Detection C: ESI capability indicators in response headers ---\n  const surrogateControl = (respHeaders['surrogate-control']?.[0] ?? '').toUpperCase();\n  const surrogateCapability = (respHeaders['surrogate-capability']?.[0] ?? '');\n  const xEsi = respHeaders['x-esi']?.[0] ?? '';\n\n  if (surrogateControl.includes('ESI') || surrogateControl.includes('ESI/1.0')) {\n    findings.push({\n      title: 'DETECT: ESI Capability Advertised (Surrogate-Control: ESI)',\n      detail: `Surrogate-Control header explicitly enables ESI: ${respHeaders['surrogate-control']?.[0]}\\nThe origin server is instructing the CDN/proxy to process ESI directives\\nTest for ESI injection in all user-controlled reflected content`,\n      confidence: 'High',\n      slug: 'ESICapabilitySurrogateControl',\n    });\n  }\n\n  if (surrogateCapability) {\n    findings.push({\n      title: 'DETECT: ESI Capability Header Present (Surrogate-Capability)',\n      detail: `Surrogate-Capability header present: ${surrogateCapability}\\nIndicates a caching proxy advertising ESI capability to the origin server\\nESI injection may be possible if the proxy processes responses`,\n      confidence: 'Medium',\n      slug: 'ESICapabilitySurrogateCapability',\n    });\n  }\n\n  if (xEsi) {\n    findings.push({\n      title: 'DETECT: ESI Marker Header (X-ESI)',\n      detail: `X-ESI header present: ${xEsi}\\nNon-standard header indicating ESI processing layer\\nTest for ESI injection across all endpoints`,\n      confidence: 'Medium',\n      slug: 'ESIMarkerHeader',\n    });\n  }\n\n  // --- Detection D: SSI file extensions in request path ---\n  if (/\\.s(html|tm|htm)(\\?|$)/i.test(path)) {\n    const ext = path.match(/\\.(s(?:html|tm|htm))/i)?.[1] ?? 'shtml';\n    findings.push({\n      title: `DETECT: SSI File Extension in Path (.${ext})`,\n      detail: `.${ext} extension indicates Apache mod_include / IIS SSI file\\nThe server parses SSI directives in this file type\\nInject SSI directives via any user-controlled content rendered in this template`,\n      confidence: code === 200 ? 'High' : 'Medium',\n      slug: 'SSIFileExtension' + ext,\n    });\n  }\n\n  // --- Detection E: Caching infrastructure indicators (ESI prerequisite — lower confidence) ---\n  const xVarnish = respHeaders['x-varnish']?.[0] ?? '';\n  const via = (respHeaders['via']?.[0] ?? '').toLowerCase();\n  const xCache = respHeaders['x-cache']?.[0] ?? '';\n  const xServedBy = respHeaders['x-served-by']?.[0] ?? '';\n  const age = respHeaders['age']?.[0] ?? '';\n\n  const cachingSignals = [];\n  if (xVarnish) cachingSignals.push(`X-Varnish: ${xVarnish}`);\n  if (via.includes('varnish')) cachingSignals.push(`Via: ${respHeaders['via']?.[0]}`);\n  if (xServedBy) cachingSignals.push(`X-Served-By: ${xServedBy}`);\n\n  if (cachingSignals.length > 0) {\n    findings.push({\n      title: 'DETECT: Varnish / ESI-Capable Caching Layer',\n      detail: `Varnish or ESI-capable caching infrastructure detected:\\n${cachingSignals.join('\\n')}\\nVarnish supports ESI/1.0 processing — test for ESI injection at all reflected input points\\nESI is only exploitable if origin instructs proxy to process it (check Surrogate-Control)`,\n      confidence: 'Low',\n      slug: 'ESICachingLayerVarnish',\n    });\n  } else if ((xCache && /miss|hit|expired/i.test(xCache)) || age) {\n    findings.push({\n      title: 'DETECT: CDN / Reverse Proxy Caching Layer',\n      detail: `Caching infrastructure detected (potential ESI prerequisite):\\n${xCache ? 'X-Cache: ' + xCache : ''}${age ? '\\nAge: ' + age : ''}\\nCDN/reverse proxy present — probe for ESI support by injecting: <esi:include src=\"http://burpcollaborator.net/\"/>\\nAlso test for web cache poisoning attack surface`,\n      confidence: 'Low',\n      slug: 'ESICachingLayerCDN',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-ssi-esi-indicators:${host}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n\\n${f.detail}\\n\\nSkill: ~/.claude/skills/server-side-include-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "SSI / ESI Indicators",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "644ec869-8341-4c53-a532-dd5cb7c36815",
+  "kind": "passive",
+  "name": "SSI / ESI Indicators"
+}

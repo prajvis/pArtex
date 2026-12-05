@@ -1,0 +1,185 @@
+{
+  "description": "Detects XPath injection indicators: exception class names, processor errors, query fragment disclosure, and auth/SOAP surface signals",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: XPath Injection Indicators\n * ID: hunt-xpath-injection-indicators\n * Category: Injection (Derived)\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/xpath-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const respBody = response.getBody()?.toText() ?? '';\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const code = response.getCode();\n\n  if (respContentType.includes('image/') || respContentType.includes('audio/') || respContentType.includes('video/')) return;\n\n  const findings = [];\n\n  // --- Detection A1: XPath exception class names ---\n  const xpathExceptions = [\n    { re: /XPathExpressionException/i, name: 'XPathExpressionException (Java)' },\n    { re: /XPathException/i, name: 'XPathException' },\n    { re: /javax\\.xml\\.xpath/i, name: 'javax.xml.xpath stack trace' },\n    { re: /DOMXPath(?:->query)?/i, name: 'DOMXPath (PHP)' },\n    { re: /SimpleXML/i, name: 'SimpleXML (PHP)' },\n    { re: /Error parsing.*XPath/i, name: 'XPath parse error' },\n  ];\n\n  for (const { re, name } of xpathExceptions) {\n    if (re.test(respBody)) {\n      findings.push({\n        type: 'error',\n        title: 'DETECT: XPath Exception in Response (' + name + ')',\n        detail: 'Response contains XPath exception class: ' + name + '\\nThis confirms an XPath-based query is processing user input\\nTest with: \\' or \\'1\\'=\\'1, \\']), /*, boolean(1)',\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection A2: libxml2 and Xalan error strings ---\n  const libErrors = [\n    { re: /xmlParseError/i, name: 'libxml2 xmlParseError' },\n    { re: /libxml2/i, name: 'libxml2' },\n    { re: /Xalan/i, name: 'Xalan XSLT/XPath processor' },\n  ];\n\n  let foundLibError = false;\n  for (const { re, name } of libErrors) {\n    if (re.test(respBody)) {\n      findings.push({\n        type: 'error',\n        title: 'DETECT: XPath Processor Error in Response (' + name + ')',\n        detail: 'Response contains XML/XPath processor error string: ' + name + '\\nConfirms XML processing in this endpoint — test for XPath injection',\n        confidence: 'High',\n      });\n      foundLibError = true;\n      break;\n    }\n  }\n\n  // --- Detection A3: \"invalid expression\" near xpath/xml context ---\n  if (!foundLibError && /invalid expression/i.test(respBody)) {\n    const lowerBody = respBody.toLowerCase();\n    const idx = lowerBody.indexOf('invalid expression');\n    const window = lowerBody.substring(Math.max(0, idx - 200), idx + 200);\n    if (/xpath|xquery|xml|xsl/.test(window)) {\n      findings.push({\n        type: 'error',\n        title: 'DETECT: XPath Invalid Expression Error',\n        detail: '\"invalid expression\" found adjacent to xpath/xml context in response\\nLikely indicates an XPath query error triggered by input',\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection A4: XPath query fragment disclosed in error ---\n  const xpathQueryFragments = [\n    { re: /\\/\\/\\w+\\[[\\w\\/]+\\/text\\(\\)\\s*=/, name: 'XPath predicate with text() axis' },\n    { re: /\\/\\/\\w+\\[@\\w+\\s*=/, name: 'XPath attribute predicate' },\n    { re: /\\bselect\\s*=\\s*['\"]\\/\\//, name: 'XPath select=\"// attribute' },\n    { re: /\\bxpath\\s*=\\s*['\"][^'\"]{5,}['\"]/, name: 'xpath= parameter in response' },\n    { re: /count\\(\\/\\/\\w+\\)/, name: 'XPath count() expression' },\n    { re: /string\\(\\/\\/\\w+\\)/, name: 'XPath string() expression' },\n  ];\n\n  for (const { re, name } of xpathQueryFragments) {\n    if (re.test(respBody)) {\n      findings.push({\n        type: 'disclosure',\n        title: 'DETECT: XPath Query Fragment Disclosed (' + name + ')',\n        detail: 'An XPath expression fragment is visible in the response body: ' + name + '\\nPartial query disclosure enables targeted injection — craft payload to match the disclosed structure\\nTest blind XPath injection: \\' or \\'1\\'=\\'1 / \\' and count(//user)>0 and \\'1\\'=\\'1',\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection B: SOAP endpoints with XPath error indicators ---\n  const isSoap = (\n    respContentType.includes('text/xml') ||\n    respContentType.includes('application/soap') ||\n    /soap:Envelope|soap:Body|soap:Fault/i.test(respBody)\n  );\n\n  if (isSoap && findings.length > 0) {\n    findings.push({\n      type: 'surface',\n      title: 'DETECT: SOAP Endpoint with XPath Error',\n      detail: 'XPath error detected on a SOAP endpoint\\nSOAP services frequently use XPath to process XML payloads\\nInject into all XML element values and SOAP headers',\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection B2: Network appliance / auth login paths ---\n  const isAuthPath = /\\/(login|auth|signin|authenticate|session|vpn|admin\\/login|webvpn)\\b/i.test(path);\n  const hasXpathSignal = findings.some(f => f.type === 'error' || f.type === 'disclosure');\n\n  if (isAuthPath && hasXpathSignal) {\n    findings.push({\n      type: 'surface',\n      title: 'DETECT: XPath Injection on Auth/Login Endpoint',\n      detail: 'XPath error or query disclosure on an authentication endpoint\\nAuth bypass via XPath injection is common on:\\n- Network appliances (Citrix, Cisco, Fortinet)\\n- Custom XML-backed login forms\\nTest: username=\\' or 1=1 or \\'a\\'=\\'a&password=x',\n      confidence: 'High',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = 'detect:hunt-xpath-injection-indicators:' + host + ':' + path + ':' + slug;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: 'Host: ' + host + '\\nPath: ' + path + '\\nMethod: ' + method + '\\nConfidence: ' + f.confidence + '\\n' + f.detail + '\\nSkill: ~/.claude/skills/xpath-injection/',\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "XPath Injection Indicators",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "d47a53dd-2a9a-4c1f-be0a-e2f87b6b0bab",
+  "kind": "passive",
+  "name": "XPath Injection Indicators"
+}

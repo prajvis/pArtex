@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects XPath injection indicators: exception class names, processor errors, query fragment disclosure, and auth/SOAP surface signals",
+  "id": "hunt-xpath-injection-indicators",
+  "name": "XPath Injection Indicators",
+  "version": "1.0.0"
+}

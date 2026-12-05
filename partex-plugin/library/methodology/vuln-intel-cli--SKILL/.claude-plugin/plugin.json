@@ -1,0 +1,4 @@
+{
+  "name": "vulncheck-cli",
+  "description": "Use the VulnCheck CLI to query vulnerability and exploit intelligence"
+}

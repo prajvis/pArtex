@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects LDAP injection indicators: error strings in responses, LDAP protocol leakage, injection characters in LDAP-named parameters, and LDAP-related endpoint paths",
+  "id": "hunt-ldap-injection-indicators",
+  "name": "LDAP Injection Indicators",
+  "version": "1.0.0"
+}

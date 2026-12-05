@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Passively detects GraphQL endpoints, introspection responses, IDE/playground access, batch query support, field suggestion oracles, and explicitly blocked introspection",
+  "id": "hunt-graphql-introspection-detector",
+  "name": "GraphQL Introspection Detector",
+  "version": "1.0.0"
+}

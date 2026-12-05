@@ -1,0 +1,185 @@
+{
+  "description": "Detects mass assignment attack surface by identifying privilege-escalation fields in request bodies and unmapped fields in responses",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Mass Assignment Indicator\n * ID: hunt-mass-assignment-indicator\n * Category: Access Control\n * Colour: #f59e0b\n * Dedup: per-host-method-path\n * Skill refs: ~/.claude/skills/mass-assignment/\n * Community overlap: gap-sus-params (complements — this specifically targets privilege-escalation fields in write request bodies and identifies unmapped response fields as injection candidates)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const method = request.getMethod();\n\n  // Only POST/PUT/PATCH\n  if (!['POST', 'PUT', 'PATCH'].includes(method)) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types on request\n  const binaryTypes = ['image/', 'font/', 'audio/', 'video/', 'application/octet-stream', 'application/zip', 'multipart/form-data'];\n  if (binaryTypes.some(t => reqContentType.includes(t))) return;\n\n  const reqBody = request.getBody()?.toText() ?? '';\n  if (!reqBody) return;\n\n  const privilegeFields = [\n    'role', 'admin', 'is_admin', 'isAdmin', 'is_superuser', 'isSuperuser',\n    'permissions', 'group', 'scope', 'privilege', 'access_level', 'accessLevel',\n    'verified', 'is_verified', 'isVerified', 'active', 'confirmed',\n    'balance', 'credits', 'plan', 'tier', 'status',\n    'owner_id', 'ownerId', 'organization_id', 'organizationId',\n    'tenant_id', 'tenantId', 'is_premium', 'isPremium', 'subscription'\n  ];\n\n  // --- Parse request body fields ---\n  const requestFields = new Set();\n\n  if (reqContentType.includes('json')) {\n    // Parse JSON: top-level + 1 nesting level\n    try {\n      const json = JSON.parse(reqBody);\n      if (json && typeof json === 'object' && !Array.isArray(json)) {\n        for (const key of Object.keys(json)) {\n          requestFields.add(key);\n          if (json[key] && typeof json[key] === 'object' && !Array.isArray(json[key])) {\n            for (const nestedKey of Object.keys(json[key])) {\n              requestFields.add(nestedKey);\n            }\n          }\n        }\n      }\n    } catch {\n      // Malformed JSON — skip\n    }\n  } else if (reqContentType.includes('x-www-form-urlencoded')) {\n    // Parse form-encoded + Rails bracket notation user[role]\n    const params = new URLSearchParams(reqBody);\n    for (const [key] of params) {\n      requestFields.add(key);\n      // Rails bracket notation: user[role] -> extract \"role\"\n      const bracketMatch = key.match(/\\[([^\\]]+)\\]/g);\n      if (bracketMatch) {\n        for (const m of bracketMatch) {\n          requestFields.add(m.slice(1, -1));\n        }\n      }\n    }\n  } else {\n    // Unsupported content type\n    return;\n  }\n\n  if (requestFields.size === 0) return;\n\n  const findings = [];\n\n  // --- Detection 1: Privilege fields in request body (Request Surface) ---\n  const reqPrivilegeFields = privilegeFields.filter(f => requestFields.has(f));\n\n  if (reqPrivilegeFields.length > 0) {\n    findings.push({\n      title: `DETECT: Mass Assignment Request Surface (${reqPrivilegeFields.join(', ')})`,\n      detail: `Method: ${method}\\nPath: ${path}\\nPrivilege fields in request body: ${reqPrivilegeFields.join(', ')}\\nThe application accepts these fields in a write request — test if the server processes them to escalate privileges, change ownership, or modify billing/plan`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: Privilege fields in response NOT in request (Response Surface) ---\n  if (respContentType.includes('json')) {\n    const respBody = response.getBody()?.toText() ?? '';\n    if (respBody.length > 0) {\n      try {\n        const respJson = JSON.parse(respBody);\n        if (respJson && typeof respJson === 'object') {\n          const responseFields = new Set();\n\n          const extractKeys = (obj, depth) => {\n            if (!obj || typeof obj !== 'object' || depth > 1) return;\n            const keys = Array.isArray(obj) ? [] : Object.keys(obj);\n            for (const key of keys) {\n              responseFields.add(key);\n              if (typeof obj[key] === 'object') {\n                extractKeys(obj[key], depth + 1);\n              }\n            }\n            if (Array.isArray(obj) && obj.length > 0 && typeof obj[0] === 'object') {\n              extractKeys(obj[0], depth + 1);\n            }\n          };\n\n          extractKeys(respJson, 0);\n\n          // Fields in response that are privilege-related but NOT in the request\n          const injectionCandidates = privilegeFields.filter(\n            f => responseFields.has(f) && !requestFields.has(f)\n          );\n\n          if (injectionCandidates.length > 0) {\n            findings.push({\n              title: `DETECT: Mass Assignment Response Surface (${injectionCandidates.join(', ')})`,\n              detail: `Method: ${method}\\nPath: ${path}\\nPrivilege fields in response but NOT in request: ${injectionCandidates.join(', ')}\\nThese fields exist on the server-side model but were not sent by the client — add them to the request body to test if the server binds them (mass assignment injection)`,\n              confidence: 'High',\n            });\n          }\n        }\n      } catch {\n        // Malformed JSON response — skip\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-mass-assignment-indicator:${host}:${method}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nMethod: ${method}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: For request surface — modify the privilege field values and observe if the server applies them. For response surface — add the missing fields to the request body with escalated values and check if the response reflects the change.\\nSkill: ~/.claude/skills/mass-assignment/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Mass Assignment Indicator",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.method.eq:\"POST\" OR req.method.eq:\"PUT\" OR req.method.eq:\"PATCH\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "fe526e87-4bb8-4c5f-b1dd-8ac99ebe0909",
+  "kind": "passive",
+  "name": "Mass Assignment Indicator"
+}

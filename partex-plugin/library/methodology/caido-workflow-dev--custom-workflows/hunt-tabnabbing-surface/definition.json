@@ -1,0 +1,185 @@
+{
+  "description": "Detects reverse tabnabbing surface including target=_blank without noopener, window.open without noopener, and user-generated content areas with external links",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Tabnabbing Surface\n * ID: hunt-tabnabbing-surface\n * Category: XSS & Client-Side\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/tabnabbing/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const code = response.getCode();\n  if (code !== 200) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only scan HTML responses\n  if (!contentType.includes('text/html')) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if (!respBody) return;\n\n  const indicators = [];\n\n  // --- Detection 1: target=\"_blank\" without noopener ---\n  // Find all anchor tags with target=\"_blank\"\n  const blankTargetRe = /<a\\s[^>]*target\\s*=\\s*[\"']_blank[\"'][^>]*>/gi;\n  let match;\n  let unsafeBlankCount = 0;\n\n  while ((match = blankTargetRe.exec(respBody)) !== null) {\n    const tag = match[0];\n    // Check if the tag contains rel=\"noopener\" or rel=\"noreferrer noopener\"\n    if (!/rel\\s*=\\s*[\"'][^\"']*noopener[^\"']*[\"']/i.test(tag)) {\n      unsafeBlankCount++;\n    }\n  }\n\n  if (unsafeBlankCount > 0) {\n    indicators.push(`${unsafeBlankCount} link(s) with target=\"_blank\" missing rel=\"noopener\" — allows reverse tabnabbing via window.opener`);\n  }\n\n  // --- Detection 2: window.open without noopener ---\n  const windowOpenRe = /window\\.open\\s*\\([^)]{0,500}\\)/g;\n  let unsafeWindowOpenCount = 0;\n\n  while ((match = windowOpenRe.exec(respBody)) !== null) {\n    const call = match[0];\n    if (!/noopener/i.test(call)) {\n      unsafeWindowOpenCount++;\n    }\n  }\n\n  if (unsafeWindowOpenCount > 0) {\n    indicators.push(`${unsafeWindowOpenCount} window.open() call(s) without \"noopener\" feature — allows reverse tabnabbing`);\n  }\n\n  // --- Detection 3: User content areas with external links ---\n  const ugcPaths = /\\/(comment|post|forum|blog|review|profile|message|discuss|thread|reply|feedback|article)/i;\n  if (ugcPaths.test(path) && unsafeBlankCount > 0) {\n    indicators.push(`User-generated content path (${path}) with unsafe target=\"_blank\" links — attacker-controlled links can exploit reverse tabnabbing`);\n  }\n\n  if (indicators.length === 0) return;\n\n  const dedupeKey = `detect:hunt-tabnabbing-surface:${host}:${path}`;\n\n  await sdk.findings.create({\n    title: 'DETECT: Tabnabbing Surface',\n    description: `Host: ${host}\\nPath: ${path}\\nIndicators found: ${indicators.length}\\n\\n${indicators.map(i => '- ' + i).join('\\n')}\\n\\nReverse tabnabbing allows an attacker-controlled page opened via target=\"_blank\" to redirect the opener tab using window.opener.location. This can be used for phishing by replacing the original page with a fake login page.\\nNext step: Verify links open without noopener, then test if window.opener is accessible from the opened page. Check if rel=\"noopener noreferrer\" is missing on user-controllable links.\\nSkill: ~/.claude/skills/tabnabbing/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Tabnabbing Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\" AND (resp.raw.cont:\"_blank\" OR resp.raw.cont:\"window.open\")",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "f9fc33cf-22e0-4867-a92b-e7183dd192ec",
+  "kind": "passive",
+  "name": "Tabnabbing Surface"
+}

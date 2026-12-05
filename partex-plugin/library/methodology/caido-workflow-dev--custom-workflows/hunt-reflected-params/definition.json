@@ -1,0 +1,185 @@
+{
+  "description": "Detects query and POST parameter values reflected verbatim in HTML responses for XSS follow-up",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Reflected Parameter Detector\n * ID: hunt-reflected-params\n * Category: XSS & Client-Side\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/xss-injection/\n * Community overlap: owasptop25 (complements by detecting actual parameter value reflection rather than just parameter name presence)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only check HTML responses\n  if (!respContentType.includes('text/html')) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Guard body size: skip if body > 500KB\n  if (respBody.length > 500000) return;\n  if (respBody.length === 0) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n\n  // Common words to ignore\n  const COMMON_WORDS = new Set([\n    'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',\n    'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',\n    'should', 'may', 'might', 'shall', 'can', 'need', 'dare', 'ought',\n    'true', 'false', 'null', 'undefined', 'none', 'yes', 'no',\n    'and', 'or', 'not', 'but', 'for', 'with', 'from', 'this', 'that',\n    'then', 'than', 'when', 'where', 'what', 'which', 'who', 'whom',\n    'how', 'all', 'each', 'every', 'both', 'few', 'more', 'most',\n    'other', 'some', 'such', 'only', 'same', 'so', 'just', 'also',\n    'very', 'well', 'back', 'even', 'still', 'here', 'there',\n    'page', 'home', 'index', 'main', 'default', 'test', 'data',\n    'type', 'text', 'html', 'json', 'form', 'name', 'value',\n    'content', 'title', 'body', 'head', 'link', 'meta', 'span',\n  ]);\n\n  // Collect parameters: query string + POST body (form-urlencoded)\n  const params = [];\n\n  // Parse query string parameters\n  const queryString = request.getQuery();\n  if (queryString) {\n    const queryNoBang = queryString.startsWith('?') ? queryString.slice(1) : queryString;\n    const searchParams = new URLSearchParams(queryNoBang);\n    for (const [name, value] of searchParams) {\n      params.push({ name, value });\n    }\n  }\n\n  // Parse POST body parameters if form-urlencoded\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  if (reqContentType.includes('application/x-www-form-urlencoded')) {\n    const reqBody = request.getBody()?.toText() ?? '';\n    if (reqBody) {\n      const bodyParams = new URLSearchParams(reqBody);\n      for (const [name, value] of bodyParams) {\n        params.push({ name, value });\n      }\n    }\n  }\n\n  if (params.length === 0) return;\n\n  let findingCount = 0;\n\n  for (const { name: paramName, value: rawValue } of params) {\n    if (findingCount >= 5) break;\n\n    const decodedValue = decodeURIComponent(rawValue);\n\n    // Skip empty values\n    if (!decodedValue || decodedValue.trim().length === 0) continue;\n\n    // Skip values shorter than 4 chars (too noisy)\n    if (decodedValue.length < 4) continue;\n\n    // Skip purely numeric values\n    if (/^\\d+$/.test(decodedValue)) continue;\n\n    // Skip common words\n    if (COMMON_WORDS.has(decodedValue.toLowerCase())) continue;\n\n    // Check if the decoded value appears verbatim in the response body\n    if (!respBody.includes(decodedValue)) continue;\n\n    const dedupeKey = `detect:hunt-reflected-params:${host}:${path}:${paramName}`;\n\n    // Determine HTML context hint\n    const idx = respBody.indexOf(decodedValue);\n    const surrounding = respBody.substring(Math.max(0, idx - 30), idx + decodedValue.length + 30);\n    const inTag = /<[^>]*$/.test(respBody.substring(Math.max(0, idx - 100), idx));\n    const inAttr = /=\\s*[\"'][^\"']*$/.test(respBody.substring(Math.max(0, idx - 60), idx));\n    const contextHint = inAttr ? 'inside HTML attribute' : inTag ? 'inside HTML tag' : 'in HTML body';\n\n    const truncatedValue = decodedValue.length > 80 ? decodedValue.substring(0, 80) + '...' : decodedValue;\n\n    await sdk.findings.create({\n      title: 'DETECT: Reflected Parameter',\n      description: `Host: ${host}\\nPath: ${path}\\nParameter: ${paramName}\\nReflected value: ${truncatedValue}\\nContext: ${contextHint}\\nSurrounding: ...${surrounding.replace(/\\n/g, ' ')}...\\n\\nThe parameter value is reflected verbatim in the HTML response. Test for XSS by injecting HTML/JS payloads.\\nNext step: Attempt XSS with context-appropriate payloads (e.g., <script>, \" onmouseover=, javascript: schemes)\\nSkill: ~/.claude/skills/xss-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n\n    findingCount++;\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Reflected Parameter Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "f3b19e5d-6c48-4a7f-8d23-5e9a1c7b4f38",
+  "kind": "passive",
+  "name": "Reflected Parameter Detector"
+}

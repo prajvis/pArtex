@@ -1,0 +1,185 @@
+{
+  "description": "Detects authentication tokens, API keys, session IDs, and OAuth codes in URL query parameters, redirect Location headers, and Referer header leakage",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Auth Token in URL Detector\n * ID: hunt-auth-token-in-url\n * Category: Authentication / Information Disclosure\n * Colour: #ef4444\n * Dedup: per-host-path-paramName\n * Skill refs: ~/.claude/skills/account-takeover/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const query = request.getQuery() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // Sensitive query parameter names\n  const sensitiveParams = [\n    'token', 'access_token', 'api_key', 'apikey', 'api-key',\n    'session', 'session_id', 'sessionid', 'code', 'secret',\n    'key', 'auth', 'authorization', 'bearer', 'jwt',\n    'refresh_token', 'id_token', 'auth_token', 'password',\n    'passwd', 'reset_token', 'verification_token',\n    'sid', 'ssid', 'stoken', 'csrf', 'xsrf',\n  ];\n\n  // Parse query string into param pairs\n  function parseQuery(qs) {\n    if (!qs) return [];\n    return qs.split('&').map(pair => {\n      const idx = pair.indexOf('=');\n      if (idx === -1) return { name: pair, value: '' };\n      return { name: pair.substring(0, idx), value: pair.substring(idx + 1) };\n    });\n  }\n\n  const params = parseQuery(query);\n\n  // --- Check 1: Known sensitive parameter names ---\n  for (const param of params) {\n    const paramLower = param.name.toLowerCase();\n    if (sensitiveParams.includes(paramLower) && param.value.length > 0) {\n      // Skip very short values that are likely not tokens (e.g., code=en)\n      if (paramLower === 'code' && param.value.length < 10) continue;\n      if (paramLower === 'key' && param.value.length < 8) continue;\n\n      let detail = `Sensitive parameter \"${param.name}\" found in URL query string\\nValue length: ${param.value.length} chars\\nURL tokens are logged in browser history, server logs, Referer headers, and proxy caches`;\n\n      // Special handling for OAuth code flow\n      if (paramLower === 'code' && params.some(p => p.name.toLowerCase() === 'state')) {\n        detail = `OAuth authorization code found in URL: ${param.name}=...\\nOAuth codes in URLs are logged in browser history and may leak via Referer header\\nEnsure code is single-use and short-lived`;\n      }\n\n      findings.push({\n        slug: paramLower,\n        title: `DETECT: Auth Token in URL (${param.name})`,\n        detail,\n      });\n    }\n  }\n\n  // --- Check 2: Base64url strings >20 chars in query values (potential JWT/token) ---\n  const b64urlRe = /^[A-Za-z0-9_-]{20,}$/;\n  for (const param of params) {\n    const paramLower = param.name.toLowerCase();\n    // Skip params already caught above\n    if (sensitiveParams.includes(paramLower)) continue;\n\n    const decoded = decodeURIComponent(param.value);\n    if (b64urlRe.test(decoded) && decoded.length >= 20) {\n      // Check if it looks like a JWT\n      const isJwt = /^eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$/.test(decoded);\n      if (isJwt) {\n        findings.push({\n          slug: `jwt-in-${paramLower}`,\n          title: `DETECT: JWT Token in URL (${param.name})`,\n          detail: `JWT token found in URL parameter \"${param.name}\"\\nJWTs in URLs are logged everywhere and expose all claims in plaintext\\nMove to Authorization header or POST body`,\n        });\n      } else if (decoded.length >= 32) {\n        // Only flag non-JWT base64url if long enough to be a real token\n        findings.push({\n          slug: `b64-in-${paramLower}`,\n          title: `DETECT: Potential Token in URL (${param.name})`,\n          detail: `Long base64url-encoded value (${decoded.length} chars) in URL parameter \"${param.name}\"\\nMay be a token, session ID, or API key — URL tokens leak via logs and Referer headers`,\n        });\n      }\n    }\n  }\n\n  // --- Check 3: OAuth code in Location redirect header ---\n  if ((code === 301 || code === 302 || code === 303 || code === 307 || code === 308)) {\n    const location = respHeaders['location']?.[0] ?? '';\n    if (location) {\n      const locQueryIdx = location.indexOf('?');\n      if (locQueryIdx !== -1) {\n        const locQuery = location.substring(locQueryIdx + 1);\n        const locParams = parseQuery(locQuery);\n        for (const param of locParams) {\n          const paramLower = param.name.toLowerCase();\n          if ((paramLower === 'code' || paramLower === 'access_token' || paramLower === 'token' || paramLower === 'id_token') && param.value.length >= 10) {\n            findings.push({\n              slug: `redirect-${paramLower}`,\n              title: `DETECT: Auth Token in Redirect URL (${param.name})`,\n              detail: `Redirect Location header contains \"${param.name}\" parameter\\nLocation: ${location.substring(0, 300)}\\nTokens in redirect URLs are logged and may leak via Referer on the target page`,\n            });\n          }\n        }\n      }\n    }\n  }\n\n  // --- Check 4: Referer header leaking tokens ---\n  const referer = lowerHeaders(request.getHeaders())['referer']?.[0] ?? '';\n  if (referer) {\n    const refQueryIdx = referer.indexOf('?');\n    if (refQueryIdx !== -1) {\n      const refQuery = referer.substring(refQueryIdx + 1);\n      const refParams = parseQuery(refQuery);\n      for (const param of refParams) {\n        const paramLower = param.name.toLowerCase();\n        if (sensitiveParams.includes(paramLower) && param.value.length > 0) {\n          if (paramLower === 'code' && param.value.length < 10) continue;\n          findings.push({\n            slug: `referer-${paramLower}`,\n            title: `DETECT: Token Leaking via Referer (${param.name})`,\n            detail: `Referer header contains sensitive parameter \"${param.name}\"\\nReferer: ${referer.substring(0, 300)}\\nThe token from a previous page is being sent to this host — cross-origin token leakage`,\n          });\n        }\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-auth-token-in-url:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nNext step: Verify token sensitivity, check Referrer-Policy header, test if token is invalidated after use\\nSkill: ~/.claude/skills/account-takeover/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Auth Token in URL Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.raw.regex:\"(?i)(token|access_token|api_key|apikey|session|session_id|sid|ssid|secret|auth|bearer|jwt|refresh_token|password|reset_token|csrf|xsrf)=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "3be2ff14-6981-4b2c-bcdf-747f50ecc102",
+  "kind": "passive",
+  "name": "Auth Token in URL Detector"
+}

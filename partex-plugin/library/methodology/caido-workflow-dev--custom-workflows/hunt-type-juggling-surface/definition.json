@@ -1,0 +1,185 @@
+{
+  "description": "Detects PHP type juggling attack surface including PHP stack indicators, JSON auth endpoints with juggleable fields, hash comparison parameters, serialized PHP cookies, and PHP auth endpoint patterns",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Type Juggling Surface\n * ID: hunt-type-juggling-surface\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/type-juggling/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: PHP stack detection ---\n  const phpIndicators = [];\n  const xPoweredBy = (respHeaders['x-powered-by']?.[0] ?? '').toLowerCase();\n  if (xPoweredBy.includes('php')) {\n    phpIndicators.push('X-Powered-By: ' + (respHeaders['x-powered-by']?.[0] ?? ''));\n  }\n\n  const setCookieHeaders = respHeaders['set-cookie'] ?? [];\n  const setCookieText = setCookieHeaders.join(' ').toLowerCase();\n  if (setCookieText.includes('phpsessid')) {\n    phpIndicators.push('PHPSESSID in Set-Cookie');\n  }\n\n  const cookieHeader = (reqHeaders['cookie']?.[0] ?? '').toLowerCase();\n  if (cookieHeader.includes('phpsessid')) {\n    phpIndicators.push('PHPSESSID in request Cookie');\n  }\n\n  if (/\\.php(\\?|$)/i.test(path)) {\n    phpIndicators.push('Path ends in .php: ' + path);\n  }\n\n  const frameworkRe = /laravel_session|symfony|x-debug-token|ci_session/i;\n  if (frameworkRe.test(setCookieText) || frameworkRe.test(respBody.substring(0, 5000))) {\n    phpIndicators.push('PHP framework signature detected (Laravel/Symfony/CodeIgniter)');\n  }\n\n  const isPhpStack = phpIndicators.length > 0;\n\n  // --- Detection 2: JSON auth endpoints with type-juggleable fields ---\n  const authPathRe = /\\/(login|auth|verify|authenticate|signin|sign-in|check|validate|token|session|confirm|reset|recover)(\\/|$|\\?)/i;\n  const isAuthPath = authPathRe.test(path);\n\n  if (isAuthPath && method === 'POST' && reqContentType.includes('application/json') && reqBody) {\n    const juggleableFields = ['password', 'token', 'code', 'hash', 'otp', 'pin', 'secret', 'key', 'answer', 'verification'];\n    const bodyLower = reqBody.toLowerCase();\n    const matchedFields = juggleableFields.filter(function(f) { return bodyLower.includes('\"' + f + '\"'); });\n\n    if (matchedFields.length > 0) {\n      const phpNote = isPhpStack ? '\\nPHP stack confirmed — type juggling with loose comparison (==) is highly likely' : '\\nPHP stack not confirmed — type juggling may still apply if backend uses loose comparison';\n      findings.push({\n        title: 'DETECT: JSON Auth Endpoint with Type-Juggleable Fields',\n        detail: 'Auth endpoint: ' + path + '\\nJSON body fields: ' + matchedFields.join(', ') + '\\nSend true, 0, [], or \"0\" instead of string values to test loose comparison bypass' + phpNote + (isPhpStack ? '\\nPHP indicators: ' + phpIndicators.join('; ') : ''),\n        confidence: isPhpStack ? 'High' : 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 3: Hash comparison surface ---\n  const hashParams = /\\b(md5|sha1|sha256|hmac|hash|digest|checksum|signature|sig)\\b/i;\n  if (method === 'POST' && (hashParams.test(reqBody) || hashParams.test(request.getQuery() ?? ''))) {\n    const matchSource = hashParams.test(reqBody) ? 'request body' : 'query string';\n    const phpNote = isPhpStack ? '\\nPHP stack confirmed — hash_equals() bypass via type juggling possible if == is used' : '';\n    findings.push({\n      title: 'DETECT: Hash Comparison Surface',\n      detail: 'Hash-related parameters found in ' + matchSource + '\\nPath: ' + path + '\\nTest with magic hash values (e.g., \"0e462097431906509019562988736854\" which equals 0 in PHP loose comparison)' + phpNote,\n      confidence: isPhpStack ? 'High' : 'Low',\n    });\n  }\n\n  // --- Detection 4: Serialized PHP cookies ---\n  if (cookieHeader) {\n    const cookies = cookieHeader.split(';');\n    for (var ci = 0; ci < cookies.length; ci++) {\n      const val = (cookies[ci].split('=')[1] ?? '').trim();\n      if (val.length > 40 && /^[A-Za-z0-9+/=%]+$/.test(val)) {\n        const cookieName = (cookies[ci].split('=')[0] ?? '').trim().toLowerCase();\n        if (/hmac|hash|sig|token|session|auth/i.test(cookieName)) {\n          findings.push({\n            title: 'DETECT: Serialized Cookie with Hash Indicator',\n            detail: 'Cookie: ' + cookieName + ' (' + val.length + ' chars)\\nLong base64-encoded cookie with hash/signature naming\\nMay contain serialized PHP data with hash comparison — test type juggling on the hash portion',\n            confidence: 'Low',\n          });\n          break;\n        }\n      }\n    }\n  }\n\n  // --- Detection 5: PHP auth endpoints ---\n  if (method === 'POST' && /\\.php(\\?|$)/i.test(path) && isAuthPath) {\n    findings.push({\n      title: 'DETECT: PHP Auth Endpoint',\n      detail: 'POST to PHP auth endpoint: ' + path + '\\nPHP loose comparison (==) on auth inputs is a common vulnerability\\nTest with JSON Content-Type sending true/0/[] for password and token fields' + (isPhpStack ? '\\nPHP indicators: ' + phpIndicators.join('; ') : ''),\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Create findings ---\n  for (var fi = 0; fi < findings.length; fi++) {\n    const f = findings[fi];\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = 'detect:hunt-type-juggling-surface:' + host + ':' + path + ':' + slug;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: 'Host: ' + host + '\\nPath: ' + path + '\\nMethod: ' + method + '\\nConfidence: ' + f.confidence + '\\n' + f.detail + '\\nNext step: Test type juggling by sending boolean true, integer 0, empty array [], or magic hash strings in place of expected string values\\nSkill: ~/.claude/skills/type-juggling/',\n      reporter: 'openhunt-detect',\n      request: request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Type Juggling Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "0701027c-f857-4eee-9058-bf04979b8b6f",
+  "kind": "passive",
+  "name": "Type Juggling Surface"
+}

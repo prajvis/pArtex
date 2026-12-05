@@ -1,0 +1,185 @@
+{
+  "description": "Detects LDAP injection indicators: error strings in responses, LDAP protocol leakage, injection characters in LDAP-named parameters, and LDAP-related endpoint paths",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: LDAP Injection Indicators\n * ID: hunt-ldap-injection-indicators\n * Category: Injection\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/ldap-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqBody = request.getBody()?.toText() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n\n  // --- Detection 1: LDAP error strings in response body ---\n  const ldapErrors = [\n    { re: /invalid filter/i, name: 'invalid filter' },\n    { re: /bad search filter/i, name: 'bad search filter' },\n    { re: /Invalid LDAP filter/i, name: 'Invalid LDAP filter' },\n    { re: /LDAP server down/i, name: 'LDAP server down' },\n    { re: /LDAP_OPERATIONS_ERROR/i, name: 'LDAP_OPERATIONS_ERROR' },\n    { re: /LDAP_FILTER_ERROR/i, name: 'LDAP_FILTER_ERROR' },\n    { re: /LDAP_INVALID_SYNTAX/i, name: 'LDAP_INVALID_SYNTAX' },\n    { re: /Invalid DN syntax/i, name: 'Invalid DN syntax' },\n    { re: /LDAP_INVALID_DN_SYNTAX/i, name: 'LDAP_INVALID_DN_SYNTAX' },\n    { re: /javax\\.naming\\.InvalidNameException/i, name: 'javax.naming.InvalidNameException' },\n    { re: /javax\\.naming\\.NamingException/i, name: 'javax.naming.NamingException' },\n    { re: /javax\\.naming\\.directory\\.InvalidSearchFilterException/i, name: 'javax.naming.directory.InvalidSearchFilterException' },\n    { re: /javax\\.naming\\.CommunicationException/i, name: 'javax.naming.CommunicationException' },\n    { re: /ldap_bind\\s*\\(/i, name: 'ldap_bind() call exposed' },\n    { re: /ldap_search_ext?\\s*\\(/i, name: 'ldap_search() call exposed' },\n  ];\n\n  for (const { re, name } of ldapErrors) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: LDAP Error in Response (${name})`,\n        detail: `Response contains LDAP error string: ${name}\\nThis confirms LDAP query processing is leaking errors to the client\\nTest with LDAP injection payloads: *)(uid=*))(|(uid=*\\nTest filter bypass: admin)(&)\\nTest blind injection via response differences`,\n        confidence: 'High',\n        slug: 'LDAPError',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 2: LDAP protocol terms in response (information disclosure) ---\n  if (findings.length === 0) {\n    const ldapProtoPatterns = [\n      { re: /SearchRequest/i, name: 'SearchRequest' },\n      { re: /SearchResultEntry/i, name: 'SearchResultEntry' },\n    ];\n\n    for (const { re, name } of ldapProtoPatterns) {\n      if (re.test(respBody)) {\n        findings.push({\n          title: `DETECT: LDAP Protocol Term in Response (${name})`,\n          detail: `Response contains LDAP protocol term: ${name}\\nMay indicate raw LDAP responses being passed through to client\\nTest for LDAP injection to extract directory entries`,\n          confidence: 'Medium',\n          slug: 'LDAPProto',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 3: \"size limit exceeded\" with LDAP context ---\n  if (/size limit exceeded/i.test(respBody) && /ldap/i.test(respBody)) {\n    findings.push({\n      title: 'DETECT: LDAP Size Limit Exceeded Error',\n      detail: 'Response contains \"size limit exceeded\" alongside LDAP references\\nIndicates LDAP query is returning directory entries — injection may enumerate results\\nTest with: *)(|(cn=*) to broaden result sets',\n      confidence: 'High',\n      slug: 'LDAPSizeLimit',\n    });\n  }\n\n  // --- Detection 4: \"protocol error\" with LDAP context ---\n  if (/protocol error/i.test(respBody) && /ldap/i.test(respBody)) {\n    findings.push({\n      title: 'DETECT: LDAP Protocol Error in Response',\n      detail: 'Response contains \"protocol error\" alongside LDAP references\\nMay indicate malformed LDAP filter reaching the server\\nTest with unbalanced parentheses and wildcard injection',\n      confidence: 'High',\n      slug: 'LDAPProtoError',\n    });\n  }\n\n  // --- Detection 5: LDAP surface via request parameter names ---\n  const ldapParamNames = [\n    'username', 'user', 'uid', 'dn', 'cn', 'filter', 'search',\n    'group', 'member', 'ou', 'dc', 'ldap', 'base', 'scope', 'attrs',\n  ];\n\n  // Parse query params and body params\n  const allParamPairs = [];\n\n  // Query string params\n  for (const pair of query.split('&')) {\n    const eqIdx = pair.indexOf('=');\n    if (eqIdx !== -1) {\n      allParamPairs.push({\n        name: decodeURIComponent(pair.substring(0, eqIdx)).toLowerCase(),\n        value: decodeURIComponent(pair.substring(eqIdx + 1)),\n      });\n    }\n  }\n\n  // Form-encoded body params\n  if (reqContentType.includes('application/x-www-form-urlencoded')) {\n    for (const pair of reqBody.split('&')) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1) {\n        allParamPairs.push({\n          name: decodeURIComponent(pair.substring(0, eqIdx)).toLowerCase(),\n          value: decodeURIComponent(pair.substring(eqIdx + 1)),\n        });\n      }\n    }\n  }\n\n  // LDAP filter injection characters in parameter values\n  const ldapInjectionChars = /[*)(|&]/;\n\n  for (const { name: paramName, value: paramValue } of allParamPairs) {\n    const isLdapParam = ldapParamNames.includes(paramName);\n    const hasInjectionChars = ldapInjectionChars.test(paramValue);\n\n    if (isLdapParam && hasInjectionChars) {\n      findings.push({\n        title: `DETECT: LDAP Injection Characters in Parameter (${paramName})`,\n        detail: `Parameter \"${paramName}\" contains LDAP filter injection characters: ${paramValue.substring(0, 80)}\\nResponse status: ${code}\\nTest with: *)(uid=*))(|(uid=*\\nTest authentication bypass: admin)(&)(password=*\\nBlind injection via response differences or timing`,\n        confidence: 'High',\n        slug: `LDAPParam${paramName}`,\n      });\n      break;\n    }\n  }\n\n  // --- Detection 6: LDAP path indicators ---\n  if (/\\/(ldap|directory|lookup)\\b/i.test(path)) {\n    findings.push({\n      title: `DETECT: LDAP-Related Endpoint Path (${path})`,\n      detail: `Request path suggests LDAP or directory service integration: ${path}\\nTest parameters for LDAP injection with filter metacharacters: * ) ( | &\\nTest: username=*)(uid=*))(|(uid=*\\nTest for anonymous bind and enumeration`,\n      confidence: 'Low',\n      slug: 'LDAPPath',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-ldap-injection-indicators:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/ldap-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "LDAP Injection Indicators",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "9de737d0-6f7c-4223-869c-6fc2d2b13136",
+  "kind": "passive",
+  "name": "LDAP Injection Indicators"
+}

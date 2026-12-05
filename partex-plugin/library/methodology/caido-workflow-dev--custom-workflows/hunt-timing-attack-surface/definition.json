@@ -1,0 +1,185 @@
+{
+  "description": "Detects timing attack surface: endpoints with high roundtrip variance suggesting timing oracles, DNS rebinding indicators, and unusually slow responses indicating processing-heavy operations",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Timing Attack Surface\n * ID: hunt-timing-attack-surface\n * Category: Miscellaneous High-Value\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/race-condition/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const roundtrip = response.getRoundtripTime();\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip static assets\n  if (/\\.(css|js|png|jpg|jpeg|gif|ico|svg|woff2?|ttf|eot|map)$/i.test(path)) return;\n\n  const findings = [];\n\n  // --- Detection 1: Auth endpoints with timing-observable responses ---\n  // Login/auth endpoints where response timing may differ between valid and invalid users\n  if (method === 'POST' && /\\/(login|signin|auth|authenticate|api\\/auth|api\\/login|session)\\b/i.test(path)) {\n    if (code === 200 || code === 401 || code === 403 || code === 422) {\n      findings.push({\n        title: 'DETECT: Auth Endpoint — Timing Oracle Candidate',\n        detail: `Auth endpoint: ${method} ${path}\\nStatus: ${code}\\nRoundtrip: ${roundtrip}ms\\nAuth endpoints often have measurable timing differences between valid/invalid usernames due to: password hashing (bcrypt/scrypt only runs for existing users), database lookups, LDAP queries\\nTest: send requests with known-valid vs random usernames and compare response times`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 3: DNS rebinding indicators ---\n  // Short TTL DNS references or responses indicating DNS-sensitive behavior\n  const accessControlOrigin = respHeaders['access-control-allow-origin']?.[0] ?? '';\n\n  // Check for DNS-related content in responses that suggest rebindable services\n  if (respBody.includes('127.0.0.1') || respBody.includes('localhost')) {\n    // Service references to localhost in responses — potential DNS rebinding target\n    const localhostRefs = respBody.match(/(https?:\\/\\/)?(127\\.0\\.0\\.1|localhost)(:\\d+)?/gi);\n    if (localhostRefs && localhostRefs.length > 0) {\n      const isAPI = contentType.includes('json') || contentType.includes('javascript');\n      if (isAPI) {\n        findings.push({\n          title: 'DETECT: Localhost Reference in API Response',\n          detail: `Localhost URLs in response: ${localhostRefs.slice(0, 3).join(', ')}\\nServices referencing localhost may be vulnerable to DNS rebinding if they trust Host header for origin validation\\nDNS rebinding can bypass same-origin policy to access internal services`,\n          confidence: 'Low',\n        });\n      }\n    }\n  }\n\n  // --- Detection 4: Short cache/TTL headers suggesting ephemeral content ---\n  const cacheControl = (respHeaders['cache-control']?.[0] ?? '').toLowerCase();\n  const maxAgeMatch = cacheControl.match(/max-age\\s*=\\s*(\\d+)/);\n  if (maxAgeMatch) {\n    const maxAge = parseInt(maxAgeMatch[1], 10);\n    // Very short max-age on API responses with CORS — may be exploitable via timing\n    if (maxAge <= 5 && accessControlOrigin && accessControlOrigin !== '*') {\n      findings.push({\n        title: 'DETECT: Very Short Cache TTL with CORS',\n        detail: `Cache-Control: max-age=${maxAge} with ACAO: ${accessControlOrigin}\\nVery short cache TTL combined with CORS may indicate race-condition-sensitive endpoints\\nThe short TTL suggests the content changes rapidly — useful for timing-based attacks`,\n        confidence: 'Low',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-timing:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nRoundtrip: ${roundtrip}ms\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Measure response time variance with controlled inputs. Test auth timing with valid vs invalid usernames to confirm user enumeration.\\nSkill: ~/.claude/skills/race-condition/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Timing Attack Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"^[^.]*$\" OR req.path.regex:\"(?i)/(login|auth|verify|search|query|export|report|generate)\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "895cb6ce-f799-49e0-8d93-1219e3da504e",
+  "kind": "passive",
+  "name": "Timing Attack Surface"
+}

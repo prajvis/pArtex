@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects JavaScript prototype pollution gadgets, dangerous merge patterns, and vulnerable library versions",
+  "id": "hunt-prototype-pollution",
+  "name": "Prototype Pollution Gadget Scanner",
+  "version": "1.0.0"
+}

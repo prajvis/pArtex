@@ -1,0 +1,185 @@
+{
+  "description": "Detects missing security headers on HTML responses including CSP, X-Content-Type-Options, Referrer-Policy, and Permissions-Policy",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Missing Security Headers\n * ID: hunt-security-headers\n * Category: Headers & Security Configuration\n * Colour: #6b7280\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/csp-bypass/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only text/html, only 2xx\n  if (!contentType.includes('text/html')) return;\n  if (code < 200 || code >= 300) return;\n\n  const body = response.getBody()?.toText() ?? '';\n\n  // Only fire on real application pages — require interactive HTML tags\n  const hasAppContent = /<script/i.test(body) || /<link/i.test(body)\n    || /<form/i.test(body) || /<meta/i.test(body);\n  if (!hasAppContent) return;\n\n  const missing = [];\n\n  // 1. X-Content-Type-Options\n  const xcto = (respHeaders['x-content-type-options']?.[0] ?? '').toLowerCase();\n  if (xcto !== 'nosniff') {\n    missing.push('X-Content-Type-Options: nosniff — browser may MIME-sniff responses into executable types');\n  }\n\n  const csp = respHeaders['content-security-policy']?.[0] ?? '';\n\n  // 2. Referrer-Policy\n  if (!respHeaders['referrer-policy']?.[0]) {\n    missing.push('Referrer-Policy — sensitive URL parameters may leak via Referer header');\n  }\n\n  // 3. Permissions-Policy (or Feature-Policy)\n  if (!respHeaders['permissions-policy']?.[0] && !respHeaders['feature-policy']?.[0]) {\n    missing.push('Permissions-Policy — browser features (camera, mic, geolocation) not restricted');\n  }\n\n  // 4. Content-Security-Policy\n  if (!csp) {\n    missing.push('Content-Security-Policy — no XSS mitigation via CSP');\n  }\n\n  // 5. Cache-Control — only if request cookies suggest a session\n  const reqCookies = (lowerHeaders(request.getHeaders())['cookie']?.[0] ?? '').toLowerCase();\n  if (reqCookies.match(/session|token|auth/)) {\n    const cacheControl = (respHeaders['cache-control']?.[0] ?? '').toLowerCase();\n    if (!cacheControl.includes('no-store') && !cacheControl.includes('no-cache') && !cacheControl.includes('private')) {\n      missing.push('Cache-Control (no-store/no-cache/private) — authenticated response may be cached by intermediaries');\n    }\n  }\n\n  // Threshold: flag only if 2+ headers missing\n  if (missing.length < 2) return;\n\n  const dedupeKey = `detect:hunt-security-headers:${host}`;\n\n  await sdk.findings.create({\n    title: `DETECT: ${missing.length} Security Headers Missing`,\n    description: `Host: ${host}\\nPath: ${path}\\nConfidence: Medium\\nMissing headers (${missing.length}):\\n${missing.map(m => '- ' + m).join('\\n')}\\nNext step: Verify header configuration across all response types. Recommend adding missing headers in the web server or application middleware.\\nSkill: ~/.claude/skills/csp-bypass/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Security Headers Analyzer",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "b029ba58-61a0-406e-a864-2781fbd2ab49",
+  "kind": "passive",
+  "name": "Security Headers Analyzer"
+}

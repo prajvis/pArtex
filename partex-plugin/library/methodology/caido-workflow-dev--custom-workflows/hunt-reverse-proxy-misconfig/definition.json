@@ -1,0 +1,185 @@
+{
+  "description": "Detects reverse proxy misconfigurations including IP ACL bypass headers, ESI injection surface, WAF bypass encoding, proxy-restricted endpoints, wildcard TLS certificates, ACL bypass via IP spoofing, and host header manipulation",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Reverse Proxy Misconfiguration\n * ID: hunt-reverse-proxy-misconfig\n * Category: Caching & Proxies\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/reverse-proxy-misconfiguration/\n * Community overlap: none (proxy-chain fingerprinting deferred to hunt-request-smuggling-indicators)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (\n    contentType.includes('image/') ||\n    contentType.includes('font/') ||\n    contentType.includes('audio/') ||\n    contentType.includes('video/') ||\n    contentType.includes('application/octet-stream') ||\n    contentType.includes('application/zip') ||\n    contentType.includes('application/pdf')\n  ) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const pathLower = path.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: IP ACL bypass headers in request ---\n  const aclBypassHeaders = [\n    'x-forwarded-for', 'x-real-ip', 'true-client-ip', 'x-client-ip',\n    'x-originating-ip', 'cf-connecting-ip', 'x-cluster-client-ip'\n  ];\n  const internalIpRegex = /127\\.0\\.0\\.1|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|::1|0\\.0\\.0\\.0|localhost/i;\n  const foundBypassHeaders = [];\n  for (const h of aclBypassHeaders) {\n    const val = reqHeaders[h]?.[0];\n    if (val && internalIpRegex.test(val)) {\n      foundBypassHeaders.push(`${h}: ${val}`);\n    }\n  }\n  if (foundBypassHeaders.length > 0) {\n    findings.push({\n      title: 'DETECT: IP ACL Bypass Headers with Internal IPs',\n      detail: `Headers: ${foundBypassHeaders.join(', ')}\\nInternal IP addresses in forwarding headers may bypass IP-based access controls if the proxy trusts client-supplied values`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 2: ESI injection probes ---\n  const hasSurrogateControl = !!respHeaders['surrogate-control']?.[0];\n  const hasEsiInResponse = respBody.includes('<!--esi') || respBody.includes('<esi:');\n  const hasEsiInRequest = false; // Request body ESI is uncommon but check headers\n  const surrogateCapability = respHeaders['surrogate-control']?.[0] ?? '';\n\n  if (hasSurrogateControl) {\n    findings.push({\n      title: 'DETECT: Surrogate-Control Header (ESI Surface)',\n      detail: `Surrogate-Control: ${surrogateCapability}\\nSurrogate-Control header indicates Edge Side Includes processing — test for ESI injection via <esi:include src=\"...\"> in reflected parameters`,\n      confidence: 'Medium',\n    });\n  }\n  if (hasEsiInResponse) {\n    findings.push({\n      title: 'DETECT: ESI Tags in Response Body',\n      detail: `ESI tags (<!--esi or <esi:) found in response body\\nESI tags in responses confirm edge processing — test if user-controlled input can inject ESI tags to include arbitrary URLs or execute XSLT`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 3: WAF bypass URL encoding ---\n  const encodingPatterns = [\n    { pattern: /%2e%2e%3b/i, name: 'encoded ..;' },\n    { pattern: /%252e/i, name: 'double-encoded dot' },\n    { pattern: /%u002e/i, name: 'unicode dot' },\n    { pattern: /%c0%ae/i, name: 'overlong UTF-8 dot' },\n    { pattern: /%ef%bc%8f/i, name: 'fullwidth slash' },\n    { pattern: /\\.\\.;/i, name: 'path traversal with semicolon' },\n  ];\n  for (const ep of encodingPatterns) {\n    if (ep.pattern.test(path) && code >= 200 && code < 400) {\n      findings.push({\n        title: `DETECT: Encoded Path Traversal Accepted (${ep.name})`,\n        detail: `Path: ${path}\\nEncoding: ${ep.name}\\nStatus: ${code}\\nThe server returned a success response with encoded path traversal sequences — the proxy may normalize the path differently than the backend, enabling ACL bypass`,\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 4: Proxy-restricted endpoints (403/401) ---\n  const restrictedPaths = [\n    '/admin', '/internal', '/status', '/actuator', '/management',\n    '/healthcheck', '/debug', '/metrics', '/console', '/server-status',\n    '/server-info', '/.env', '/config', '/swagger', '/api-docs'\n  ];\n  const matchedRestricted = restrictedPaths.filter(p => pathLower.startsWith(p) || pathLower.includes(p + '/'));\n  if (matchedRestricted.length > 0 && (code === 403 || code === 401)) {\n    findings.push({\n      title: `DETECT: Proxy-Restricted Endpoint (${code})`,\n      detail: `Path: ${path}\\nStatus: ${code}\\nMatched: ${matchedRestricted.join(', ')}\\nRestricted admin/internal endpoint — test bypass via path normalization (..;/, URL encoding, trailing dot, case variation) and IP header spoofing`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 5: Wildcard TLS certificate ---\n  // Note: Checking response headers/body for certificate info exposure\n  if (respBody.length > 0) {\n    const wildcardRegex = /\\*\\.[a-zA-Z0-9][-a-zA-Z0-9]*\\.[a-zA-Z]{2,}/;\n    const sanRegex = /subject\\s*alternative\\s*name/i;\n    if (wildcardRegex.test(respBody) || sanRegex.test(respBody)) {\n      const wildcardMatch = respBody.match(wildcardRegex)?.[0];\n      findings.push({\n        title: 'DETECT: Wildcard TLS Certificate Exposure',\n        detail: `${wildcardMatch ? 'Wildcard: ' + wildcardMatch : 'Subject Alternative Name reference detected'}\\nWildcard certificates shared across services increase subdomain takeover impact and may enable cross-service attacks via virtual host routing confusion`,\n        confidence: 'Low',\n      });\n    }\n  }\n\n  // --- Detection 6: ACL bypass indicator — 200 with spoofed headers ---\n  if (code === 200 && foundBypassHeaders.length > 0) {\n    const isAdminPath = restrictedPaths.some(p => pathLower.startsWith(p) || pathLower.includes(p + '/'));\n    if (isAdminPath) {\n      findings.push({\n        title: 'DETECT: Potential ACL Bypass — 200 on Restricted Path with IP Spoof',\n        detail: `Path: ${path}\\nStatus: 200\\nIP bypass headers present: ${foundBypassHeaders.join(', ')}\\nSuccess response on typically restricted path with internal IP forwarding headers — verify if access control was actually bypassed`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 7: Host header manipulation ---\n  const hostHeader = reqHeaders['host']?.[0] ?? '';\n  if (hostHeader.includes('@')) {\n    findings.push({\n      title: 'DETECT: Host Header Contains @ Character',\n      detail: `Host: ${hostHeader}\\nThe @ character in Host header can cause URL parsing confusion between proxy and backend — the proxy may route based on the part after @, while the app sees the full value`,\n      confidence: 'Medium',\n    });\n  }\n  // Port-only or unusual host values\n  if (/^:\\d+$/.test(hostHeader)) {\n    findings.push({\n      title: 'DETECT: Host Header Port-Only Value',\n      detail: `Host: ${hostHeader}\\nPort-only Host header value may cause routing confusion in reverse proxy configurations`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-proxy-misconfig:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test for path normalization bypass, hop-by-hop header abuse, and IP ACL bypass across the proxy chain\\nSkill: ~/.claude/skills/reverse-proxy-misconfiguration/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Reverse Proxy Misconfiguration",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(Surrogate-Control|X-Cache|X-Served-By)\" OR resp.code.eq:403 OR resp.code.eq:401 OR req.raw.regex:\"(?i)(X-Forwarded-For|X-Real-IP|True-Client-IP|X-Client-IP):\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "775de5de-361c-4482-beef-6b088ce3d037",
+  "kind": "passive",
+  "name": "Reverse Proxy Misconfiguration"
+}

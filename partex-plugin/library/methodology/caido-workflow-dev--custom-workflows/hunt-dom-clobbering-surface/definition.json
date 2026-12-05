@@ -1,0 +1,185 @@
+{
+  "description": "Detects DOM clobbering gadgets including clobberable id/name attributes, DOMPurify sanitizer presence, DOM global variable access patterns, postMessage+innerHTML sinks, HTML injection points, and strict-dynamic CSP bypass potential",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: DOM Clobbering Surface\n * ID: hunt-dom-clobbering-surface\n * Category: XSS & Client-Side\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/dom-clobbering/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod().toUpperCase();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // HTML responses only\n  if (!respContentType.includes('text/html')) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const respBodyLower = respBody.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: Clobberable id/name attributes ---\n  const clobberableTags = /< *(a|form|img|input|embed|object)\\b[^>]*\\b(id|name)\\s*=/gi;\n  const clobberMatches = respBody.match(clobberableTags);\n  if (clobberMatches && clobberMatches.length > 0) {\n    const count = clobberMatches.length;\n    const sample = clobberMatches.slice(0, 3).map(m => m.substring(0, 80)).join(' | ');\n    findings.push({\n      title: 'DETECT: DOM Clobbering — Clobberable id/name Attributes',\n      detail: `Found ${count} HTML element(s) with id/name attributes on clobberable tags (a, form, img, input, embed, object)\\nSamples: ${sample}\\nThese can override DOM global properties when injected via HTML sanitizers`,\n      confidence: 'Low',\n      slug: 'clobberable-attrs',\n    });\n  }\n\n  // --- Detection 2: DOMPurify sanitizer ---\n  if (\n    respBodyLower.includes('dompurify') ||\n    respBodyLower.includes('purify.min.js')\n  ) {\n    findings.push({\n      title: 'DETECT: DOM Clobbering — DOMPurify Sanitizer Present',\n      detail: `DOMPurify detected in response\\nDOMPurify allows safe HTML elements with id/name attributes by default — DOM clobbering bypasses sanitization without triggering XSS filters`,\n      confidence: 'Medium',\n      slug: 'dompurify',\n    });\n  }\n\n  // --- Detection 3: DOM global variable access patterns ---\n  const domGlobalPatterns = [\n    { name: 'window.X.src', re: /window\\.\\w+\\.src/ },\n    { name: 'window.X.href', re: /window\\.\\w+\\.href/ },\n    { name: 'document.X.innerHTML', re: /document\\.\\w+\\.innerHTML/ },\n    { name: 'document.X.url', re: /document\\.\\w+\\.url/i },\n  ];\n  const matchedGlobals = domGlobalPatterns.filter(p => p.re.test(respBody));\n  if (matchedGlobals.length > 0) {\n    findings.push({\n      title: `DETECT: DOM Clobbering — Global Variable Access (${matchedGlobals.map(m => m.name).join(', ')})`,\n      detail: `DOM global access patterns found: ${matchedGlobals.map(m => m.name).join(', ')}\\nCode that reads properties from named DOM elements can be hijacked by injecting elements with matching id/name attributes`,\n      confidence: 'Medium',\n      slug: 'dom-global-access',\n    });\n  }\n\n  // --- Detection 4: postMessage + innerHTML sink ---\n  if (\n    respBodyLower.includes('addeventlistener') &&\n    respBodyLower.includes('message') &&\n    respBodyLower.includes('innerhtml')\n  ) {\n    findings.push({\n      title: 'DETECT: DOM Clobbering — postMessage + innerHTML Sink',\n      detail: `Response contains addEventListener, message, and innerHTML\\npostMessage handlers that write to innerHTML are exploitable via DOM clobbering when combined with HTML injection`,\n      confidence: 'High',\n      slug: 'postmessage-innerhtml',\n    });\n  }\n\n  // --- Detection 5: HTML injection points ---\n  if (method === 'POST') {\n    const reqBodyText = (request.getBody()?.toText() ?? '').toLowerCase();\n    const htmlInputParams = ['content', 'body', 'text', 'comment', 'bio', 'description', 'message'];\n    const hasHtmlParam = htmlInputParams.some(p =>\n      reqBodyText.includes(p + '=') || reqBodyText.includes('\"' + p + '\"')\n    );\n    if (hasHtmlParam && respContentType.includes('text/html')) {\n      findings.push({\n        title: 'DETECT: DOM Clobbering — HTML Injection Point (POST with Content Params)',\n        detail: `POST request with content/body/text/comment/bio/description/message parameters returning HTML\\nIf user-supplied HTML is rendered with a sanitizer that permits id/name attributes, DOM clobbering is possible`,\n        confidence: 'Medium',\n        slug: 'html-injection-point',\n      });\n    }\n  }\n\n  // --- Detection 6: Strict-dynamic CSP with nonce ---\n  const csp = respHeaders['content-security-policy']?.[0] ?? '';\n  if (csp.includes('strict-dynamic') && /nonce-/.test(csp)) {\n    findings.push({\n      title: 'DETECT: DOM Clobbering — strict-dynamic CSP with Nonce',\n      detail: `CSP: ${csp.substring(0, 200)}\\nstrict-dynamic with nonce blocks inline scripts but DOM clobbering can hijack trusted script behaviour by overriding global DOM references`,\n      confidence: 'Medium',\n      slug: 'strict-dynamic-nonce',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-dom-clobbering-surface:${host}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Inject HTML elements with crafted id/name attributes to override DOM globals and achieve XSS or data exfiltration\\nSkill: ~/.claude/skills/dom-clobbering/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "DOM Clobbering Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "9d57cfd8-982d-4976-ae49-0796f29712c9",
+  "kind": "passive",
+  "name": "DOM Clobbering Surface"
+}

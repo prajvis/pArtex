@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects OAuth/OIDC endpoints, implicit flow usage, missing state/nonce parameters, client_secret exposure, redirect_uri traversal, and known OAuth providers",
+  "id": "hunt-oauth-oidc-surface-mapper",
+  "name": "OAuth / OIDC Surface Mapper",
+  "version": "1.0.0"
+}

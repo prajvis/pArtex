@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects hidden parameter discovery signals including unknown parameter error responses, debug/admin query parameters, and 405 responses on non-standard HTTP methods",
+  "id": "hunt-hidden-parameter-surface",
+  "name": "Hidden Parameter Surface",
+  "version": "1.0.0"
+}

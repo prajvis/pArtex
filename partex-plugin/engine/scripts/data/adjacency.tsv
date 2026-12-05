@@ -1,0 +1,31 @@
+# Router adjacency matrix (undirected edges, both directions listed).
+# When the domain gate fires, library candidates are restricted to
+# {primary router} + its neighbors listed here. Router names = techniques/
+# file names without ".md". verify_index.py enforces: symmetry (every a->b
+# has b->a), <=4 neighbors per router, all routers exist in techniques/.
+exploit-dev	reversing
+reversing	exploit-dev
+exploit-dev	privesc
+privesc	exploit-dev
+reversing	privesc
+privesc	reversing
+web	database
+database	web
+ad	lateral
+lateral	ad
+ad	privesc
+privesc	ad
+lateral	privesc
+privesc	lateral
+c2-exfil	evasion
+evasion	c2-exfil
+recon	web
+web	recon
+methodology	exploit-dev
+exploit-dev	methodology
+fuzzing-vulnrepro	exploit-dev
+exploit-dev	fuzzing-vulnrepro
+fuzzing-vulnrepro	reversing
+reversing	fuzzing-vulnrepro
+fuzzing-vulnrepro	methodology
+methodology	fuzzing-vulnrepro

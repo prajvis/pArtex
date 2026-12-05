@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects reverse proxy misconfigurations including IP ACL bypass headers, ESI injection surface, WAF bypass encoding, proxy-restricted endpoints, wildcard TLS certificates, ACL bypass via IP spoofing, and host header manipulation",
+  "id": "hunt-reverse-proxy-misconfig",
+  "name": "Reverse Proxy Misconfiguration",
+  "version": "1.0.0"
+}

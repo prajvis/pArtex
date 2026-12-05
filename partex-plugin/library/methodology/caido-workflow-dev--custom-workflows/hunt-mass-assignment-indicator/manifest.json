@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects mass assignment attack surface by identifying privilege-escalation fields in request bodies and unmapped fields in responses",
+  "id": "hunt-mass-assignment-indicator",
+  "name": "Mass Assignment Indicator",
+  "version": "1.0.0"
+}

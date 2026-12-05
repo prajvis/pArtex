@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Flags dangerous HTTP methods allowed via CORS without proper preflight enforcement",
+  "id": "hunt-cors-preflight-absence",
+  "name": "CORS Preflight Absence",
+  "version": "1.0.0"
+}

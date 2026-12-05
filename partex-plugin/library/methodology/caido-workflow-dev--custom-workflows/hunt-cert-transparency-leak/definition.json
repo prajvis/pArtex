@@ -1,0 +1,185 @@
+{
+  "description": "Detects subdomain information leaked via certificate details in error pages, response bodies, and headers",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Certificate Transparency Leak\n * ID: hunt-cert-transparency-leak\n * Category: Information Disclosure\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/subdomain-takeover/\n * Community overlap: none\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const binaryTypes = ['image/', 'font/', 'audio/', 'video/', 'application/octet-stream', 'application/zip', 'application/pdf'];\n  if (binaryTypes.some(t => contentType.includes(t))) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  const findings = [];\n\n  // Detection 1: CN= (Common Name) patterns revealing subdomains\n  const cnMatches = respBody.match(/CN=([a-zA-Z0-9*._-]+\\.[a-zA-Z]{2,})/g);\n  if (cnMatches) {\n    const domains = cnMatches.map(m => m.replace('CN=', '')).filter(d => d !== host);\n    const uniqueDomains = [...new Set(domains)];\n    if (uniqueDomains.length > 0) {\n      findings.push({\n        title: 'DETECT: Certificate CN Leaks Domain Names',\n        detail: `Certificate Common Name (CN) entries found in response body:\\n${uniqueDomains.slice(0, 10).join(', ')}\\nThese reveal internal or related subdomains via certificate error pages or debug output.`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // Detection 2: subjectAltName / DNS: entries\n  const dnsMatches = respBody.match(/DNS:([a-zA-Z0-9*._-]+\\.[a-zA-Z]{2,})/g);\n  if (dnsMatches) {\n    const domains = dnsMatches.map(m => m.replace('DNS:', '')).filter(d => d !== host);\n    const uniqueDomains = [...new Set(domains)];\n    if (uniqueDomains.length > 0) {\n      findings.push({\n        title: 'DETECT: Certificate SAN Leaks Subdomains',\n        detail: `Subject Alternative Name (SAN) DNS entries found:\\n${uniqueDomains.slice(0, 10).join(', ')}\\nSAN entries in error pages reveal the full list of domains covered by the certificate.`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // Detection 3: SSL/TLS certificate error pages revealing domain mismatch\n  const certErrorPatterns = [\n    /certificate.*mismatch/i,\n    /ssl_error_bad_cert_domain/i,\n    /ERR_CERT_COMMON_NAME_INVALID/i,\n    /certificate.*does not match/i,\n    /subject.*alternative.*name/i,\n  ];\n  for (const pattern of certErrorPatterns) {\n    if (pattern.test(respBody)) {\n      // Extract any domains mentioned near the error\n      const nearbyDomains = respBody.match(/[a-zA-Z0-9][-a-zA-Z0-9]*\\.[a-zA-Z0-9][-a-zA-Z0-9]*\\.[a-zA-Z]{2,}/g) || [];\n      const otherDomains = [...new Set(nearbyDomains.filter(d => d !== host))];\n      findings.push({\n        title: 'DETECT: Certificate Error Reveals Domain Info',\n        detail: `Certificate error pattern detected: ${pattern.source}\\n${otherDomains.length > 0 ? 'Domains found: ' + otherDomains.slice(0, 5).join(', ') : 'Check response for internal domain references.'}`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // Detection 4: Alt-Svc header referencing alternative domains\n  const altSvc = respHeaders['alt-svc']?.[0] ?? '';\n  if (altSvc) {\n    const altDomains = altSvc.match(/[a-zA-Z0-9][-a-zA-Z0-9]*\\.[a-zA-Z0-9][-a-zA-Z0-9]*\\.[a-zA-Z]{2,}/g) || [];\n    const otherDomains = [...new Set(altDomains.filter(d => d !== host))];\n    if (otherDomains.length > 0) {\n      findings.push({\n        title: 'DETECT: Alt-Svc Header Reveals Alternative Domains',\n        detail: `Alt-Svc header: ${altSvc}\\nAlternative domains referenced: ${otherDomains.join(', ')}`,\n        confidence: 'Low',\n      });\n    }\n  }\n\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-cert-transparency:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Use discovered subdomains for scope expansion. Check certificate transparency logs (crt.sh) for additional entries. Test subdomain takeover on discovered domains.\\nSkill: ~/.claude/skills/subdomain-takeover/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Certificate Transparency Leak",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(subject|issuer|certificate|ssl|tls|CN=|alt.?name)\" OR resp.code.gte:400",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "d0f6a4b7-2e5c-4d1f-a9a4-6f8b0c2d3e5a",
+  "kind": "passive",
+  "name": "Certificate Transparency Leak"
+}

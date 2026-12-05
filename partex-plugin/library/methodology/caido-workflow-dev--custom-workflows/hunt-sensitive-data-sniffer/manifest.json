@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects internal IPs, cloud account IDs, employee emails, database connection strings, and debug flags in responses",
+  "id": "hunt-sensitive-data-sniffer",
+  "name": "Sensitive Data Sniffer",
+  "version": "1.0.0"
+}

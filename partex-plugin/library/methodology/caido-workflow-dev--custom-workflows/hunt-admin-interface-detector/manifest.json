@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects admin and management interface paths, response titles, privilege fields, and known platform admin endpoints",
+  "id": "hunt-admin-interface-detector",
+  "name": "Admin Interface Detector",
+  "version": "1.0.0"
+}

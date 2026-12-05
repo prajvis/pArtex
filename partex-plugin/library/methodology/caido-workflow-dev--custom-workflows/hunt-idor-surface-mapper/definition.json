@@ -1,0 +1,185 @@
+{
+  "description": "Maps IDOR attack surface by detecting resource identifiers in API paths, query parameters, and JSON responses",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: IDOR Surface Mapper\n * ID: hunt-idor-surface-mapper\n * Category: Access Control\n * Colour: #3b82f6\n * Dedup: per-host-pattern\n * Skill refs: ~/.claude/skills/insecure-direct-object-references/\n * Community overlap: gap-sus-params (complements — this maps resource identifier patterns and normalizes paths for IDOR-specific dedup rather than flagging generic suspicious parameters)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const query = request.getQuery();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip 5xx responses\n  if (code >= 500) return;\n\n  // Skip static assets\n  const staticExts = /\\.(css|js|png|jpg|jpeg|gif|svg|ico|woff2?|ttf|eot|map|webp|avif|mp4|webm|mp3|pdf)(\\?|$)/i;\n  if (staticExts.test(path)) return;\n\n  const findings = [];\n  const segments = path.split('/').filter(Boolean);\n\n  // --- Path normalization for dedup ---\n  const numericIdRegex = /^\\d{2,}$/;\n  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n  const mongoOidRegex = /^[0-9a-f]{24}$/i;\n\n  const normalizedSegments = segments.map(seg => {\n    if (uuidRegex.test(seg)) return ':uuid';\n    if (mongoOidRegex.test(seg)) return ':oid';\n    if (numericIdRegex.test(seg)) return ':id';\n    return seg;\n  });\n  const normalizedPath = '/' + normalizedSegments.join('/');\n\n  // --- Detection 1: Numeric sequential IDs in path ---\n  const numericIds = [];\n  for (let i = 0; i < segments.length; i++) {\n    if (numericIdRegex.test(segments[i])) {\n      const context = segments[i - 1] ?? '(root)';\n      numericIds.push({ value: segments[i], context });\n    }\n  }\n\n  if (numericIds.length > 0) {\n    const isMutating = ['PUT', 'PATCH', 'DELETE'].includes(method);\n    findings.push({\n      title: `DETECT: Numeric ID in Path${isMutating ? ` (${method})` : ''}`,\n      detail: `Path: ${path}\\nIDs found: ${numericIds.map(n => `${n.context}/${n.value}`).join(', ')}\\nNormalized pattern: ${normalizedPath}\\nMethod: ${method}${isMutating ? ' — MUTATING method on resource ID is high-value IDOR target' : ''}\\nTest: Replace ID with another user's resource ID to check authorization`,\n      confidence: isMutating ? 'High' : 'Medium',\n    });\n  }\n\n  // --- Detection 2: UUIDs in path ---\n  const uuids = segments.filter(seg => uuidRegex.test(seg));\n  if (uuids.length > 0) {\n    findings.push({\n      title: 'DETECT: UUID Resource Identifier in Path',\n      detail: `Path: ${path}\\nUUIDs: ${uuids.join(', ')}\\nNormalized pattern: ${normalizedPath}\\nUUIDs are harder to enumerate but not immune to IDOR — check if UUIDs leak in other responses, emails, or shared links`,\n      confidence: 'Low',\n    });\n  }\n\n  // --- Detection 3: MongoDB ObjectIds in path ---\n  const oids = segments.filter(seg => mongoOidRegex.test(seg) && !uuidRegex.test(seg));\n  if (oids.length > 0) {\n    findings.push({\n      title: 'DETECT: MongoDB ObjectId in Path',\n      detail: `Path: ${path}\\nObjectIds: ${oids.join(', ')}\\nNormalized pattern: ${normalizedPath}\\nMongoDB ObjectIds encode timestamp and are partially predictable — extract the timestamp component and attempt sequential enumeration`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 4: ID query parameters ---\n  if (query) {\n    const idParams = [\n      'id', 'user_id', 'userId', 'account_id', 'accountId',\n      'order_id', 'orderId', 'org_id', 'orgId', 'team_id', 'teamId',\n      'resource_id', 'resourceId', 'file_id', 'fileId',\n      'customer_id', 'customerId', 'profile_id', 'profileId',\n      'document_id', 'documentId', 'project_id', 'projectId',\n      'invoice_id', 'invoiceId', 'record_id', 'recordId'\n    ];\n\n    const params = new URLSearchParams(query);\n    const foundIdParams = [];\n    for (const paramName of idParams) {\n      const val = params.get(paramName);\n      if (val) {\n        foundIdParams.push({ name: paramName, value: val });\n      }\n    }\n\n    if (foundIdParams.length > 0) {\n      findings.push({\n        title: `DETECT: ID Query Parameters (${foundIdParams.map(p => p.name).join(', ')})`,\n        detail: `Path: ${path}\\nID params: ${foundIdParams.map(p => `${p.name}=${p.value}`).join(', ')}\\nQuery parameters with resource identifiers are classic IDOR vectors — replace values with IDs belonging to other users/resources`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 5: JSON response with multiple ID fields (enumerable collection) ---\n  if (contentType.includes('json')) {\n    const respBody = response.getBody()?.toText() ?? '';\n    if (respBody.length > 0) {\n      const idFieldRegex = /\"(?:id|user_id|userId|owner_id|ownerId|account_id|accountId|author_id|authorId|creator_id|creatorId)\"\\s*:/g;\n      const matches = respBody.match(idFieldRegex) ?? [];\n      const uniqueFields = [...new Set(matches.map(m => m.match(/\"([^\"]+)\"/)?.[1]))];\n\n      if (uniqueFields.length >= 2) {\n        findings.push({\n          title: `DETECT: Enumerable Collection (${uniqueFields.length} ID fields)`,\n          detail: `Path: ${path}\\nID fields in response: ${uniqueFields.join(', ')}\\nMultiple ID fields suggest an enumerable collection — use disclosed IDs to access other users' resources\\nCheck if these IDs appear in other endpoints as path/query parameters`,\n          confidence: 'Medium',\n        });\n      }\n\n      // --- Detection 6: GraphQL node IDs (base64 gid://) ---\n      const base64GidRegex = /\"[A-Za-z0-9+/]{8,}={0,2}\"/g;\n      const b64Matches = respBody.match(base64GidRegex) ?? [];\n      let gidFound = false;\n      for (const b64 of b64Matches.slice(0, 20)) {\n        try {\n          const decoded = atob(b64.replace(/\"/g, ''));\n          if (decoded.startsWith('gid://')) {\n            gidFound = true;\n            break;\n          }\n        } catch {\n          // Not valid base64\n        }\n      }\n\n      if (gidFound) {\n        findings.push({\n          title: 'DETECT: GraphQL Global Node IDs',\n          detail: `Path: ${path}\\nBase64-encoded gid:// identifiers detected in response\\nGraphQL node IDs can be decoded to reveal resource type and numeric ID\\nTest: decode IDs, modify the numeric component, re-encode, and submit to check authorization`,\n          confidence: 'Medium',\n        });\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-idor-surface:${host}:${normalizedPath}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nNormalized: ${normalizedPath}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Replay the request with a different user's session and verify if the same resource is returned. For mutating methods, attempt to modify another user's resource.\\nSkill: ~/.claude/skills/insecure-direct-object-references/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "IDOR Surface Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"/(\\\\d{2,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24})(/|$)\" OR req.raw.regex:\"(?i)(id|user_id|account_id|order_id)=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "0b2dbc68-f2f5-4143-a590-a2f0c09ef245",
+  "kind": "passive",
+  "name": "IDOR Surface Mapper"
+}

@@ -1,0 +1,23 @@
+{
+  "linux": [
+    {"name": "sudo_abuse", "check": "sudo -l", "condition": "User has sudo access to exploitable binary", "reference": "GTFOBins"},
+    {"name": "suid_binary", "check": "find / -perm -4000 -type f 2>/dev/null", "condition": "SUID binary in GTFOBins", "reference": "GTFOBins"},
+    {"name": "capability_abuse", "check": "getcap -r / 2>/dev/null", "condition": "Binary with cap_setuid or similar", "reference": "GTFOBins"},
+    {"name": "cron_writable", "check": "cat /etc/crontab; ls -la /etc/cron.d/", "condition": "Root cron runs writable script", "reference": "HackTricks: linux-hardening/privilege-escalation"},
+    {"name": "kernel_exploit", "check": "uname -r", "condition": "Kernel < 4.x with known exploit", "reference": "searchsploit"},
+    {"name": "docker_group", "check": "groups | grep docker", "condition": "User in docker group", "reference": "HackTricks"},
+    {"name": "writable_passwd", "check": "ls -la /etc/passwd /etc/shadow", "condition": "World-writable passwd/shadow", "reference": "HackTricks"},
+    {"name": "nfs_nosquash", "check": "cat /etc/exports", "condition": "no_root_squash on NFS export", "reference": "HackTricks"},
+    {"name": "path_hijack", "check": "echo $PATH", "condition": "Writable directory in root's PATH", "reference": "HackTricks"}
+  ],
+  "windows": [
+    {"name": "token_impersonation", "check": "whoami /priv", "condition": "SeImpersonatePrivilege enabled", "tools": ["PrintSpoofer", "GodPotato"]},
+    {"name": "unquoted_service", "check": "wmic service get pathname", "condition": "Unquoted path with spaces + write access", "reference": "HackTricks"},
+    {"name": "always_install_elevated", "check": "reg query", "condition": "AlwaysInstallElevated = 1", "reference": "HackTricks"},
+    {"name": "stored_credentials", "check": "cmdkey /list", "condition": "Saved credentials available", "reference": "HackTricks"},
+    {"name": "scheduled_task_abuse", "check": "schtasks /query", "condition": "SYSTEM task runs writable script", "reference": "HackTricks"},
+    {"name": "service_binary_hijack", "check": "icacls on service binary", "condition": "Write access to service executable", "reference": "HackTricks"},
+    {"name": "dll_hijacking", "check": "procmon or manual check", "condition": "Missing DLL in writable location", "reference": "HackTricks"},
+    {"name": "autologon_creds", "check": "reg query Winlogon", "condition": "Plaintext password in registry", "reference": "HackTricks"}
+  ]
+}

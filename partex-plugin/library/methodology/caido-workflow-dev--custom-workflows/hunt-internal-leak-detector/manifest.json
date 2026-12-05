@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects RFC 1918 IPs, internal hostnames, AWS ARNs, Kubernetes refs, build paths, and CI/CD references in responses",
+  "id": "hunt-internal-leak-detector",
+  "name": "Internal Leak Detector",
+  "version": "1.0.0"
+}

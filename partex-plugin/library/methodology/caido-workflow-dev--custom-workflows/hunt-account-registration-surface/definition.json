@@ -1,0 +1,185 @@
+{
+  "description": "Detects account registration and self sign-up pages by analysing URL paths, form fields, headings, OAuth providers, and login-to-registration links",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Account Registration Surface\n * ID: hunt-account-registration-surface\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/account-takeover/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\n/**\n * Registration-related path segments.\n * Matches common URL patterns for signup/registration endpoints.\n */\nconst REGISTRATION_PATH_PATTERNS = [\n  /\\/(register|signup|sign-up|sign_up|create[_-]?account|join|enroll|enrollment|onboarding|get[_-]?started)/i,\n  /\\/account\\/new/i,\n  /\\/accounts\\/create/i,\n  /\\/user\\/new/i,\n  /\\/users\\/create/i,\n  /\\/auth\\/register/i,\n  /\\/auth\\/signup/i,\n  /\\/membership\\/join/i,\n  /\\/oauth2?\\/authorize/i,\n  /\\/connect\\/authorize/i,\n];\n\n/**\n * Login-related path segments for identifying login pages\n * that may link to registration.\n */\nconst LOGIN_PATH_PATTERNS = [\n  /\\/(login|signin|sign-in|sign_in|log-in|log_in|auth|authenticate|sso)/i,\n  /\\/account\\/login/i,\n  /\\/user\\/login/i,\n  /\\/session\\/new/i,\n];\n\n/**\n * Keywords in HTML body that strongly indicate a registration page.\n * Checked against lowercase body text.\n */\nconst REGISTRATION_BODY_KEYWORDS = [\n  'create an account',\n  'create your account',\n  'create account',\n  'sign up',\n  'signup',\n  'register now',\n  'register for',\n  'join now',\n  'join for free',\n  'join us',\n  'get started',\n  'start your free',\n  'create your free',\n  'open an account',\n  'new account',\n  'create a new account',\n  'start free trial',\n  'try for free',\n  'sign up for free',\n  'register for free',\n  'continue with google',\n  'continue with facebook',\n  'continue with apple',\n  'continue with microsoft',\n  'continue with github',\n  'sign up with google',\n  'sign up with facebook',\n  'sign up with apple',\n  'log in with google',\n  'sign in with google',\n  'sign in with facebook',\n  'sign in with apple',\n];\n\n/**\n * HTML patterns that indicate registration form fields.\n */\nconst REGISTRATION_FORM_PATTERNS = [\n  // Password confirmation field (strong signal)\n  /name\\s*=\\s*[\"'](password[_-]?confirm|confirm[_-]?password|password2|pass_confirm|repassword|re-password|repeat[_-]?password)[\"']/i,\n  // Registration-specific input names\n  /name\\s*=\\s*[\"'](register|signup|sign_up|create_account)[\"']/i,\n  // Form action pointing to registration\n  /action\\s*=\\s*[\"'][^\"']*\\/(register|signup|sign-up|sign_up|create[_-]?account|join|enroll)[^\"']*[\"']/i,\n  // Submit button with registration text\n  /(value|aria-label)\\s*=\\s*[\"'](sign\\s*up|register|create\\s*account|join\\s*now|get\\s*started)[\"']/i,\n];\n\n/**\n * OAuth / social login patterns that indicate self-registration via third-party identity providers.\n * These buttons typically allow account creation without a traditional registration form.\n */\nconst OAUTH_REGISTRATION_PATTERNS = [\n  // OAuth authorization URLs in links/buttons\n  /href\\s*=\\s*[\"'][^\"']*\\/oauth2?\\/authorize[^\"']*[\"']/i,\n  /href\\s*=\\s*[\"'][^\"']*accounts\\.google\\.com\\/o\\/oauth2[^\"']*[\"']/i,\n  /href\\s*=\\s*[\"'][^\"']*facebook\\.com\\/v?\\d*\\.?\\d*\\/dialog\\/oauth[^\"']*[\"']/i,\n  /href\\s*=\\s*[\"'][^\"']*github\\.com\\/login\\/oauth\\/authorize[^\"']*[\"']/i,\n  /href\\s*=\\s*[\"'][^\"']*login\\.microsoftonline\\.com[^\"']*\\/oauth2[^\"']*[\"']/i,\n  /href\\s*=\\s*[\"'][^\"']*appleid\\.apple\\.com\\/auth\\/authorize[^\"']*[\"']/i,\n  // Common OAuth/social login button classes and data attributes\n  /class\\s*=\\s*[\"'][^\"']*(?:social[_-]?login|oauth[_-]?btn|sso[_-]?button|google[_-]?sign[_-]?in|fb[_-]?login|github[_-]?login)[^\"']*[\"']/i,\n  // Google Sign-In SDK integration\n  /(?:data-callback|data-client_id)\\s*=\\s*[\"'][^\"']+\\.apps\\.googleusercontent\\.com[\"']/i,\n  /accounts\\.google\\.com\\/gsi\\/client/i,\n  // Facebook SDK integration\n  /connect\\.facebook\\.net\\/[a-z_]+\\/sdk\\.js/i,\n  /fb-login-button/i,\n  // Generic social/SSO container patterns\n  /id\\s*=\\s*[\"'](?:social-login|sso-buttons|oauth-providers|social-auth)[\"']/i,\n];\n\n/**\n * Patterns in HTML that link to a registration page from a login page.\n */\nconst REGISTRATION_LINK_PATTERNS = [\n  // Href pointing to registration paths\n  /href\\s*=\\s*[\"'][^\"']*\\/(register|signup|sign-up|sign_up|create[_-]?account|join|enroll)[^\"']*[\"']/i,\n  // Anchor text suggesting registration\n  /<a[^>]*>([^<]*?(create\\s*an?\\s*account|sign\\s*up|register|join\\s*now|get\\s*started)[^<]*?)<\\/a>/i,\n];\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only check HTML responses with successful status\n  if (code < 200 || code >= 400) return;\n  if (!respContentType.includes('text/html')) return;\n\n  const bodyRaw = response.getBody()?.toText() ?? '';\n  if (bodyRaw.length > 500000) return;\n  if (bodyRaw.length < 100) return;\n\n  const body = bodyRaw.toLowerCase();\n\n  // Exclude password reset / account recovery pages — they share form fields\n  // (password_confirm) with registration but are NOT self-signup\n  const passwordResetIndicators = [\n    'reset your password', 'reset password', 'new password', 'change password',\n    'forgot password', 'password recovery', 'account recovery', 'set new password',\n    'update password', 'change your password',\n  ];\n  const isPasswordResetPath = /\\/(password|pwd|reset|recover|forgot)/i.test(path);\n  const isPasswordResetBody = passwordResetIndicators.some((kw) => body.includes(kw));\n  const isPasswordResetTitle = (bodyRaw.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1] ?? '').toLowerCase();\n  const isPasswordResetPage = isPasswordResetPath ||\n    (isPasswordResetBody && passwordResetIndicators.some((kw) => isPasswordResetTitle.includes(kw)));\n  if (isPasswordResetPage) return;\n\n  const signals = [];\n  let confidence = 'Low';\n\n  // --- Signal 1: URL path matches registration pattern ---\n  const isRegistrationPath = REGISTRATION_PATH_PATTERNS.some((re) => re.test(path));\n  if (isRegistrationPath) {\n    signals.push('URL path matches registration pattern');\n    confidence = 'Medium';\n  }\n\n  // --- Signal 2: Page title or headings contain registration keywords ---\n  const titleMatch = bodyRaw.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);\n  const titleText = titleMatch ? titleMatch[1].trim().toLowerCase() : '';\n  const h1Match = bodyRaw.match(/<h1[^>]*>([\\s\\S]*?)<\\/h1>/i);\n  const h1Text = h1Match ? h1Match[1].replace(/<[^>]+>/g, '').trim().toLowerCase() : '';\n\n  const headingText = titleText + ' ' + h1Text;\n  const headingHasRegistration = REGISTRATION_BODY_KEYWORDS.some((kw) =>\n    headingText.includes(kw)\n  );\n  if (headingHasRegistration) {\n    signals.push('Page title or heading contains registration keywords');\n    confidence = 'High';\n  }\n\n  // --- Signal 3: Body contains registration keywords ---\n  const bodyKeywordMatches = REGISTRATION_BODY_KEYWORDS.filter((kw) =>\n    body.includes(kw)\n  );\n  if (bodyKeywordMatches.length >= 2) {\n    signals.push(`Body contains ${bodyKeywordMatches.length} registration keywords: ${bodyKeywordMatches.slice(0, 3).join(', ')}`);\n    if (confidence !== 'High') confidence = 'Medium';\n  }\n\n  // --- Signal 4: Registration form fields present ---\n  const formFieldMatches = REGISTRATION_FORM_PATTERNS.filter((re) => re.test(bodyRaw));\n  if (formFieldMatches.length > 0) {\n    signals.push('Registration form fields detected (e.g. password confirmation, signup action)');\n    confidence = 'High';\n  }\n\n  // --- Signal 5: OAuth / social login registration ---\n  const oauthMatches = OAUTH_REGISTRATION_PATTERNS.filter((re) => re.test(bodyRaw));\n  if (oauthMatches.length > 0) {\n    signals.push(`OAuth/social login registration detected (${oauthMatches.length} provider indicator(s))`);\n    if (confidence !== 'High') confidence = 'Medium';\n    // Multiple OAuth providers is a strong signal of self-registration\n    if (oauthMatches.length >= 2) confidence = 'High';\n  }\n\n  // --- Signal 6: Login page linking to registration ---\n  const isLoginPath = LOGIN_PATH_PATTERNS.some((re) => re.test(path));\n  const loginBodyKeywords = ['log in', 'login', 'sign in', 'signin', 'enter your password', 'enter your credentials'];\n  const isLoginBody = loginBodyKeywords.some((kw) => body.includes(kw));\n  const isLoginPage = isLoginPath || isLoginBody;\n\n  if (isLoginPage) {\n    const registrationLinks = REGISTRATION_LINK_PATTERNS.filter((re) => re.test(bodyRaw));\n    if (registrationLinks.length > 0) {\n      signals.push('Login page contains links/references to account registration');\n      if (confidence === 'Low') confidence = 'Medium';\n\n      // Extract the registration URL if possible\n      const hrefMatch = bodyRaw.match(/href\\s*=\\s*[\"']([^\"']*\\/(register|signup|sign-up|sign_up|create[_-]?account|join|enroll)[^\"']*)[\"']/i);\n      if (hrefMatch) {\n        signals.push(`Registration link found: ${hrefMatch[1]}`);\n      }\n    }\n  }\n\n  // --- Require at least one signal to fire ---\n  if (signals.length === 0) return;\n\n  // Promote to High if we have 3+ signals regardless\n  if (signals.length >= 3) confidence = 'High';\n\n  const isDirectRegistration = isRegistrationPath || formFieldMatches.length > 0 || headingHasRegistration;\n  const hasOAuth = oauthMatches.length > 0;\n  let title;\n  if (isDirectRegistration && hasOAuth) {\n    title = 'DETECT: Account Registration / Self Sign-Up Page (Includes OAuth)';\n  } else if (isDirectRegistration) {\n    title = 'DETECT: Account Registration / Self Sign-Up Page';\n  } else if (hasOAuth) {\n    title = 'DETECT: Account Registration via OAuth / Social Login';\n  } else {\n    title = 'DETECT: Account Registration Available (Linked from Login)';\n  }\n\n  const dedupeKey = `detect:hunt-account-registration-surface:${host}`;\n\n  const details = [\n    `Host: ${host}`,\n    `Path: ${path}`,\n    `Confidence: ${confidence}`,\n    `Signals:`,\n    ...signals.map((s) => `  - ${s}`),\n    '',\n    'Self-registration allows attackers to create accounts for further testing of authenticated attack surface, privilege escalation, IDOR, and business logic flaws.',\n    'Next step: Dispatch account-provisioner agent to register test accounts, then explore authenticated functionality for access control issues, IDOR, privilege escalation, and business logic vulnerabilities',\n    'Agent: agents/account-provisioner/',\n    'Skill: ~/.claude/skills/account-provisioner/',\n  ].join('\\n');\n\n  await sdk.findings.create({\n    title,\n    description: details,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Account Registration Surface Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "id": 5,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\" AND resp.code.gte:200 AND resp.code.lt:400",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Matches HTTPQL",
+        "version": "0.2.0"
+      }
+    ]
+  },
+  "id": "9c8d6452-eba0-4d86-a016-1f8710f217c9",
+  "kind": "passive",
+  "name": "Account Registration Surface Detector"
+}

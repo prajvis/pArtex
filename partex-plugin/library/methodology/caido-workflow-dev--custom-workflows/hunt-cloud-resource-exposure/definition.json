@@ -1,0 +1,185 @@
+{
+  "description": "Detects AWS, GCP, Azure, and Firebase resource references in responses including S3 URLs, CloudFront distributions, metadata endpoints, ARNs, and storage bucket URLs",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Cloud Resource Exposure\n * ID: hunt-cloud-resource-exposure\n * Category: Cloud & Infrastructure\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/web-cache-deception/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // --- Detection 1: AWS S3 bucket URLs ---\n  const s3Patterns = [\n    /([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\\.s3[.-]([a-z0-9-]+)?\\.?amazonaws\\.com/gi,\n    /s3[.-]([a-z0-9-]+)?\\.?amazonaws\\.com\\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/gi,\n  ];\n  for (const re of s3Patterns) {\n    const match = re.exec(respBody);\n    if (match) {\n      findings.push({\n        title: 'DETECT: AWS S3 Bucket URL in Response',\n        detail: `S3 reference: ${match[0].substring(0, 200)}\\nTest bucket for public read/write: aws s3 ls s3://<bucket> --no-sign-request\\nCheck for directory listing, file enumeration, and upload permissions`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 2: CloudFront distribution ---\n  const cfMatch = respBody.match(/[a-z0-9]+\\.cloudfront\\.net/gi);\n  if (cfMatch) {\n    findings.push({\n      title: 'DETECT: AWS CloudFront Distribution in Response',\n      detail: `CloudFront URL: ${cfMatch[0]}\\nMap the origin behind CloudFront — may be an S3 bucket or internal service`,\n      confidence: 'Low',\n    });\n  }\n\n  // --- Detection 3: EC2/cloud metadata endpoint references ---\n  if (/169\\.254\\.169\\.254/g.test(respBody) || /metadata\\.google\\.internal/gi.test(respBody)) {\n    const metaMatch = respBody.match(/(169\\.254\\.169\\.254|metadata\\.google\\.internal)/i);\n    findings.push({\n      title: 'DETECT: Cloud Metadata Endpoint Reference',\n      detail: `Metadata URL found: ${metaMatch?.[0]}\\nIf user-controlled input reaches this URL via SSRF, instance credentials can be stolen\\nIMDS v1 (AWS) is directly exploitable; v2 requires a PUT with token header`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 4: AWS ARNs ---\n  const arnMatch = respBody.match(/arn:aws:[a-z0-9-]+:[a-z0-9-]*:\\d{12}:[^\\s\"'<]+/);\n  if (arnMatch) {\n    findings.push({\n      title: 'DETECT: AWS ARN Exposed in Response',\n      detail: `ARN: ${arnMatch[0].substring(0, 200)}\\nExposes AWS account ID and service structure\\nUse the account ID for cross-account enumeration`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 5: GCS bucket URLs ---\n  const gcsMatch = respBody.match(/storage\\.googleapis\\.com\\/[a-z0-9][a-z0-9._-]+/gi)\n    || respBody.match(/[a-z0-9][a-z0-9._-]+\\.storage\\.googleapis\\.com/gi);\n  if (gcsMatch) {\n    findings.push({\n      title: 'DETECT: GCP Storage Bucket in Response',\n      detail: `GCS reference: ${gcsMatch[0].substring(0, 200)}\\nTest: curl https://storage.googleapis.com/<bucket>/ for directory listing`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 6: Azure Blob Storage ---\n  const azureMatch = respBody.match(/[a-z0-9]+\\.blob\\.core\\.windows\\.net/gi);\n  if (azureMatch) {\n    findings.push({\n      title: 'DETECT: Azure Blob Storage in Response',\n      detail: `Azure Blob: ${azureMatch[0]}\\nTest: curl '<url>?restype=container&comp=list' for container listing`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 7: Firebase URLs ---\n  const firebasePatterns = [\n    /[a-z0-9-]+\\.firebaseio\\.com/gi,\n    /[a-z0-9-]+\\.firebaseapp\\.com/gi,\n    /[a-z0-9-]+\\.web\\.app/gi,\n  ];\n  for (const re of firebasePatterns) {\n    const match = re.exec(respBody);\n    if (match) {\n      findings.push({\n        title: 'DETECT: Firebase Resource in Response',\n        detail: `Firebase URL: ${match[0]}\\nTest: curl '${match[0]}/.json' for unauthenticated database read\\nCheck Firestore rules for public read/write`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 8: AWS Cognito pool IDs ---\n  const cognitoMatch = respBody.match(/[a-z]{2}-[a-z]+-\\d{1}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);\n  if (cognitoMatch) {\n    findings.push({\n      title: 'DETECT: AWS Cognito Pool ID Exposed',\n      detail: `Cognito ID: ${cognitoMatch[0]}\\nCognito Identity Pool IDs enable unauthenticated role assumption if configured with guest access`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-cloud-exposure:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Enumerate cloud resources for misconfigurations (public access, directory listing, writable buckets)\\nSkill: ~/.claude/skills/web-cache-deception/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Cloud Resource Exposure",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "81c55e06-4067-4260-9ea7-c548e52caa70",
+  "kind": "passive",
+  "name": "Cloud Resource Exposure"
+}

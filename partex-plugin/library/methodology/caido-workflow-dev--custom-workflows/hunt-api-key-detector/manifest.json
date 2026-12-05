@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects API key patterns in responses and JS bundles including AWS, GCP, Stripe, GitHub, npm, and Slack tokens",
+  "id": "hunt-api-key-detector",
+  "name": "API Key Pattern Detector",
+  "version": "1.0.0"
+}

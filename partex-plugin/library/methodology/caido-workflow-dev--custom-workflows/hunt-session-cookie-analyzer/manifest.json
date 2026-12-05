@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Analyzes Set-Cookie headers for missing Secure/HttpOnly flags, wildcard domains, long expiry, non-root paths, SameSite=None without Secure, and sensitive cookie names",
+  "id": "hunt-session-cookie-analyzer",
+  "name": "Session Cookie Analyzer",
+  "version": "1.0.0"
+}

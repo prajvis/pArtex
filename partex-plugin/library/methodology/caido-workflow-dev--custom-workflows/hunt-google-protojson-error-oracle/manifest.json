@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects Google ProtoJSON parser error responses that leak request field schemas via 'Invalid value at field (TYPE_X), N' patterns",
+  "id": "hunt-google-protojson-error-oracle",
+  "name": "Google ProtoJSON Error Oracle Leak",
+  "version": "1.0.0"
+}

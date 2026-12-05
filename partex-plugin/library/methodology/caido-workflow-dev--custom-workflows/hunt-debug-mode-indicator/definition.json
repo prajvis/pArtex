@@ -1,0 +1,185 @@
+{
+  "description": "Detects debug and development mode indicators: Symfony profiler tokens, Django DEBUG, PHP debug bars, Spring Boot Actuator, Werkzeug debugger, and other framework debug signals",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Debug / Development Mode Indicator\n * ID: hunt-debug-mode-indicator\n * Category: Miscellaneous High-Value\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/reverse-proxy-misconfiguration/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // --- Detection 1: Symfony debug profiler ---\n  const debugToken = respHeaders['x-debug-token']?.[0];\n  const debugTokenLink = respHeaders['x-debug-token-link']?.[0];\n  if (debugToken || debugTokenLink) {\n    findings.push({\n      title: 'DETECT: Symfony Debug Profiler Exposed',\n      detail: `X-Debug-Token: ${debugToken ?? 'absent'}\\nX-Debug-Token-Link: ${debugTokenLink ?? 'absent'}\\nSymfony profiler exposes: SQL queries, session data, request parameters, environment variables, server configuration\\nAccess: ${debugTokenLink || `/_profiler/${debugToken}`}`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: PHP debug bar ---\n  if (respBody.includes('phpdebugbar') || respBody.includes('PhpDebugBar')) {\n    findings.push({\n      title: 'DETECT: PHP Debug Bar Enabled',\n      detail: `PHP Debug Bar detected in response body\\nExposes: database queries, request data, session info, timeline, exceptions\\nOften includes raw SQL queries with parameter values`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 3: Django DEBUG mode ---\n  if (respBody.includes('You\\'re seeing this error because you have <code>DEBUG = True</code>')\n      || respBody.includes('Django tried these URL patterns')\n      || (respBody.includes('settings.DEBUG') && respBody.includes('Django'))) {\n    findings.push({\n      title: 'DETECT: Django DEBUG Mode Enabled',\n      detail: `Django debug page detected\\nDEBUG=True exposes: full stack traces, settings module path, installed apps, middleware, URL patterns, SQL queries, template context\\nOften includes database credentials in settings`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 4: Spring Boot Actuator endpoints ---\n  const actuatorPaths = ['/actuator', '/actuator/health', '/actuator/env', '/actuator/mappings',\n    '/actuator/beans', '/actuator/configprops', '/actuator/heapdump', '/actuator/threaddump',\n    '/actuator/info', '/actuator/metrics', '/actuator/loggers', '/actuator/httptrace'];\n  if (actuatorPaths.some(p => path === p || path.startsWith(p + '/') || path.startsWith(p + '?'))) {\n    if (code === 200) {\n      findings.push({\n        title: 'DETECT: Spring Boot Actuator Endpoint',\n        detail: `Actuator endpoint accessible: ${path}\\nHigh-value endpoints: /actuator/env (environment variables, credentials), /actuator/heapdump (memory dump with secrets), /actuator/configprops (configuration with passwords)\\nTest all actuator sub-endpoints for sensitive data`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 5: Werkzeug/Python interactive debugger ---\n  if (respBody.includes('__debugger__') || respBody.includes('Werkzeug Debugger')\n      || respBody.includes('traceback_str') || respBody.includes('werkzeug.debug')) {\n    findings.push({\n      title: 'DETECT: Werkzeug Interactive Debugger',\n      detail: `Werkzeug debugger detected — provides interactive Python console in the browser\\nIf PIN is not set or is guessable, this allows arbitrary code execution\\nPIN can sometimes be computed from server metadata (MAC address, machine ID, Python version)`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 6: Node.js debug indicators ---\n  const xPoweredBy = (respHeaders['x-powered-by']?.[0] ?? '').toLowerCase();\n  if (xPoweredBy.includes('express') && respBody.includes('<pre>') && code >= 400) {\n    // Express default error handler with stack traces\n    if (/at\\s+\\w+\\s+\\(/.test(respBody) || /at\\s+Object\\./.test(respBody)) {\n      findings.push({\n        title: 'DETECT: Express.js Debug Error Handler',\n        detail: `Express default error handler with stack trace\\nX-Powered-By: ${xPoweredBy}\\nStack traces reveal: file paths, module versions, internal function names`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 7: ASP.NET custom errors off ---\n  if (respBody.includes('customErrors mode=\"Off\"') || respBody.includes('customErrors mode=&quot;Off&quot;')) {\n    findings.push({\n      title: 'DETECT: ASP.NET Custom Errors Disabled',\n      detail: `customErrors mode=\"Off\" detected — full error details shown to users\\nExposes: stack traces, file paths, connection strings, internal exceptions`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 8: Debug headers from various frameworks ---\n  const debugHeaders = [\n    ['x-aspnet-version', 'ASP.NET Version'],\n    ['x-aspnetmvc-version', 'ASP.NET MVC Version'],\n    ['x-sourcefiles', 'ASP.NET Source Files (IIS debug)'],\n    ['x-runtime', 'Ruby/Rails Runtime'],\n  ];\n  for (const [header, name] of debugHeaders) {\n    const val = respHeaders[header]?.[0];\n    if (val) {\n      findings.push({\n        title: `DETECT: Debug Header Exposed (${name})`,\n        detail: `${header}: ${val}\\nFramework version headers enable targeted CVE exploitation\\nThese headers should be stripped in production`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 9: Laravel debug mode ---\n  if (respBody.includes('Whoops!') && respBody.includes('filePath') && respBody.includes('Illuminate\\\\')) {\n    findings.push({\n      title: 'DETECT: Laravel Debug Mode (Ignition)',\n      detail: `Laravel Ignition error page detected\\nExposes: full stack trace, file contents, environment variables, database connection details\\nIgnition has known RCE vulnerabilities (CVE-2021-3129)`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 10: phpinfo() page ---\n  if (/phpinfo\\(\\)|PHP Version \\d+\\.\\d+/i.test(respBody) && /<table/i.test(respBody)) {\n    findings.push({\n      title: 'DETECT: phpinfo() Page Exposed',\n      detail: `phpinfo() output detected at ${path}\\nExposes: PHP version, loaded modules, environment variables, server paths, database credentials in environment\\nCritical information disclosure — disable in production`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 11: PHP version in headers ---\n  if (xPoweredBy.match(/php\\/\\d/i)) {\n    const phpVersion = xPoweredBy.match(/php\\/([\\d.]+)/i)?.[1] ?? 'unknown';\n    findings.push({\n      title: 'DETECT: PHP Version Exposed',\n      detail: `X-Powered-By: ${respHeaders['x-powered-by']?.[0]}\\nPHP version ${phpVersion} disclosed — enables targeted CVE exploitation\\nStrip with expose_php = Off in php.ini`,\n      confidence: 'Low',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-debug-mode:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Access debug interfaces for sensitive data extraction. Check for RCE via interactive consoles. Strip debug headers in production.\\nSkill: ~/.claude/skills/reverse-proxy-misconfiguration/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Debug / Development Mode Indicator",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "1968a207-7f04-41da-830e-8441a1062651",
+  "kind": "passive",
+  "name": "Debug / Development Mode Indicator"
+}

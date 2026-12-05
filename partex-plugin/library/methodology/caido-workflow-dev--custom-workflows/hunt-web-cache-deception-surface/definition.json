@@ -1,0 +1,185 @@
+{
+  "description": "Detects web cache deception indicators including cache HIT on authenticated responses, static extension appending on dynamic content, missing cache directives, unkeyed header reflection, and URL delimiter probes",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Web Cache Deception Surface\n * ID: hunt-web-cache-deception-surface\n * Category: Caching & Proxies\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/web-cache-deception/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Size guard only — no binary skip (need to detect extension appending on various content types)\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const pathLower = path.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: Cache HIT responses with age > 0 ---\n  const cacheStatus = (\n    respHeaders['x-cache']?.[0] ??\n    respHeaders['cf-cache-status']?.[0] ??\n    respHeaders['x-cache-status']?.[0] ??\n    respHeaders['x-varnish-cache']?.[0] ??\n    respHeaders['x-fastly-cache']?.[0] ??\n    respHeaders['x-proxy-cache']?.[0] ??\n    ''\n  ).toUpperCase();\n  const isCached = cacheStatus.includes('HIT');\n\n  const ageHeader = parseInt(respHeaders['age']?.[0] ?? '0', 10);\n  if (isCached && ageHeader > 0) {\n    findings.push({\n      title: 'DETECT: Cache HIT with Age Header',\n      detail: `Cache status: ${cacheStatus}\\nAge: ${ageHeader}s\\nConfirmed cached response — this endpoint stores responses in CDN/proxy cache and may be susceptible to web cache deception if authenticated content is cached`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 2: Extension appending — static ext but HTML response ---\n  const staticExtRegex = /\\.(css|js|jpg|jpeg|png|gif|ico|svg|woff2?|ttf|eot|webp|avif|bmp|pdf)$/i;\n  if (staticExtRegex.test(pathLower) && contentType.includes('text/html') && code === 200) {\n    findings.push({\n      title: 'DETECT: Extension Appending — Static Ext Returns HTML',\n      detail: `Path: ${path}\\nRequest path ends with a static file extension but response is text/html (200)\\nClassic web cache deception indicator — the server ignores the extension and serves the dynamic page, while the cache stores it as a static asset`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 3: Cacheable authenticated responses ---\n  const hasAuthCookie = !!(\n    reqHeaders['cookie']?.[0]?.match(/session|auth|token|jwt|sid|logged|connect\\.sid/i) ||\n    reqHeaders['authorization']?.[0]\n  );\n  const cacheControl = (respHeaders['cache-control']?.[0] ?? '').toLowerCase();\n  const pragma = (respHeaders['pragma']?.[0] ?? '').toLowerCase();\n  const hasNoStore = cacheControl.includes('no-store');\n  const hasNoCache = pragma.includes('no-cache') && !cacheControl;\n  const hasPrivate = cacheControl.includes('private');\n\n  if (\n    hasAuthCookie &&\n    code === 200 &&\n    contentType.includes('text/html') &&\n    !hasNoStore &&\n    !hasPrivate &&\n    !hasNoCache\n  ) {\n    findings.push({\n      title: 'DETECT: Cacheable Authenticated HTML Response',\n      detail: `Cache-Control: ${cacheControl || '(absent)'}\\nPragma: ${pragma || '(absent)'}\\nAuthenticated request returns 200 HTML without no-store/private directives\\nThis response may be cached by intermediate proxies — append a static extension to the URL and check if the authenticated content is stored`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 4: Dynamic responses missing cache directives ---\n  if (\n    code === 200 &&\n    contentType.includes('text/html') &&\n    !respHeaders['cache-control']?.[0] &&\n    !pragma.includes('no-cache')\n  ) {\n    findings.push({\n      title: 'DETECT: Dynamic Response Missing Cache Directives',\n      detail: `No Cache-Control header and no Pragma: no-cache on 200 HTML response\\nWithout explicit cache directives, intermediate proxies/CDNs may apply default caching rules and store dynamic content`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 5: Unkeyed header reflection ---\n  const unkeyedHeaders = [\n    'x-forwarded-host', 'x-host', 'x-forwarded-scheme',\n    'x-forwarded-proto', 'x-original-url', 'x-rewrite-url'\n  ];\n  for (const headerName of unkeyedHeaders) {\n    const headerVal = reqHeaders[headerName]?.[0];\n    if (headerVal && respBody.includes(headerVal)) {\n      findings.push({\n        title: `DETECT: Unkeyed Header Reflected (${headerName})`,\n        detail: `Header \"${headerName}: ${headerVal}\" reflected in response body\\nCached: ${isCached ? 'YES' : 'Unknown'}\\nIf this response is cached, the reflected value can poison all users receiving the cached page`,\n        confidence: isCached ? 'High' : 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 6: URL delimiter probes in request path ---\n  const delimiterPatterns = [\n    { pattern: /;[^/]*\\./, name: 'semicolon-dot delimiter' },\n    { pattern: /%00/, name: 'null byte' },\n    { pattern: /%23/, name: 'encoded hash' },\n    { pattern: /%2e%2e%2f/i, name: 'encoded path traversal' },\n    { pattern: /%2f/i, name: 'encoded slash' },\n  ];\n  for (const dp of delimiterPatterns) {\n    if (dp.pattern.test(path) && code === 200) {\n      findings.push({\n        title: `DETECT: URL Delimiter in Path (${dp.name})`,\n        detail: `Path: ${path}\\nDelimiter: ${dp.name}\\nURL delimiter tricks can cause path confusion between the origin server and cache — the cache may interpret the path differently than the application server`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 7: Cache poisoning via protocol downgrade headers ---\n  const poisonHeaders = [\n    { header: 'x-forwarded-ssl', value: 'off', name: 'X-Forwarded-SSL: off' },\n    { header: 'x-forwarded-scheme', value: 'http', name: 'X-Forwarded-Scheme: http' },\n    { header: 'x-forwarded-proto', value: 'http', name: 'X-Forwarded-Proto: http' },\n  ];\n  for (const ph of poisonHeaders) {\n    const reqVal = reqHeaders[ph.header]?.[0]?.toLowerCase();\n    if (reqVal === ph.value) {\n      // Check if the response contains redirect or protocol downgrade\n      const location = respHeaders['location']?.[0] ?? '';\n      if (location.startsWith('http://') || code === 301 || code === 302) {\n        findings.push({\n          title: `DETECT: Cache Poisoning via ${ph.name}`,\n          detail: `Request header: ${ph.name}\\nResponse: ${code} ${location ? 'Location: ' + location : ''}\\nProtocol downgrade header triggers redirect — if this response is cached, all users receive the poisoned redirect. This is a web cache poisoning vulnerability.`,\n          confidence: isCached ? 'High' : 'Medium',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-wcd-surface:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test by appending static extensions to authenticated pages and checking if private content is cached and served to unauthenticated users\\nSkill: ~/.claude/skills/web-cache-deception/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Web Cache Deception Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(X-Cache|CF-Cache-Status|X-Varnish|X-Amz-Cf|X-Served-By|Age: [1-9])\" OR (resp.code.eq:200 AND resp.raw.cont:\"text/html\" AND resp.raw.ncont:\"Cache-Control:\")",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "612134f4-eca0-40a8-85fa-0ab78df3daf8",
+  "kind": "passive",
+  "name": "Web Cache Deception Surface"
+}

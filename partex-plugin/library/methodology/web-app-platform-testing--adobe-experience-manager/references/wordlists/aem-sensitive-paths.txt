@@ -1,0 +1,50 @@
+# AEM sensitive paths to probe for direct exposure / dispatcher gaps.
+# Try direct first; if blocked, retry via form-selector suffix forwarding
+# (CVE-2024-26029) and listParagraphs itemResourceType.
+
+# --- JCR search / property dumps ---
+/bin/querybuilder.json
+/bin/querybuilder.json?path=/content&p.limit=10
+/bin/querybuilder.feed
+/content.1.json
+/content.infinity.json
+/content.xml
+/content/dam.1.json
+/content/dam.infinity.json
+/etc.1.json
+/etc/packages.2.json
+/var.1.json
+/apps.1.json
+/libs.1.json
+/home/users.1.json
+/home/groups.1.json
+
+# --- CRX / authoring consoles ---
+/crx/de/index.jsp
+/crx/de/index.jsp#/content
+/crx/packmgr/index.jsp
+/crx/packmgr/list.jsp
+/crx/packmgr/service/.json/etc/packages
+/crx/explorer/browser/index.jsp
+/crx/explorer/ui/search.jsp
+
+# --- OSGi / Felix ---
+/system/console
+/system/console/bundles
+/system/console/configMgr
+/system/console/status-Configurations.json
+/system/console/jmx
+/system/sling.js
+
+# --- Auth / login ---
+/libs/granite/core/content/login.html
+/saml_login
+/system/sling/form/login
+
+# --- Dispatcher / misc info ---
+/dispatcher/invalidate.cache
+/bin/receive
+/etc/replication/agents.author.json
+/etc/replication/agents.publish.json
+/.json
+/_jcr_content.json

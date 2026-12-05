@@ -1,0 +1,185 @@
+{
+  "description": "Detects XSLT processing surface: vendor error strings, transformer exceptions, system-property reflection, Solr wt=xslt parameter, and XSL file uploads",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: XSLT Processing Surface\n * ID: hunt-xslt-processing-surface\n * Category: Injection (Derived)\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/xslt-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const code = response.getCode();\n\n  if (respContentType.includes('image/') || respContentType.includes('audio/') || respContentType.includes('video/')) return;\n\n  const findings = [];\n\n  // --- Detection A: XSLT vendor error strings in response body ---\n  const vendorErrors = [\n    { re: /org\\.apache\\.xalan/i, name: 'Apache Xalan (Java)' },\n    { re: /Apache Software Foundation \\(Xalan Java\\)/i, name: 'Apache Xalan Java (vendor string)' },\n    { re: /net\\.sf\\.saxon/i, name: 'Saxon (net.sf.saxon)' },\n    { re: /Saxonica/i, name: 'Saxonica Saxon' },\n    { re: /MSXML/i, name: 'MSXML (Microsoft)' },\n    { re: /Sablotron/i, name: 'Sablotron (PHP)' },\n    { re: /Transformiix/i, name: 'Transformiix (Mozilla)' },\n    { re: /libxslt/i, name: 'libxslt' },\n  ];\n\n  for (const { re, name } of vendorErrors) {\n    if (re.test(respBody)) {\n      findings.push({\n        type: 'vendor-error',\n        title: 'DETECT: XSLT Processor Vendor String in Response (' + name + ')',\n        detail: 'Response discloses XSLT processor vendor: ' + name + '\\nXSLT processors are often injectable via stylesheet parameters or template injection\\nTest with: <xsl:value-of select=\"system-property(\\'xsl:vendor\\')\"/>\\nEscalate with: <xsl:value-of select=\"php:function(\\'system\\',\\'id\\')\"/> or document() SSRF',\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection A2: TransformerException / javax.xml.transform stack traces ---\n  const transformerExceptions = [\n    { re: /TransformerException/i, name: 'TransformerException' },\n    { re: /TransformerConfigurationException/i, name: 'TransformerConfigurationException' },\n    { re: /javax\\.xml\\.transform/i, name: 'javax.xml.transform' },\n  ];\n\n  for (const { re, name } of transformerExceptions) {\n    if (re.test(respBody)) {\n      findings.push({\n        type: 'vendor-error',\n        title: 'DETECT: XSLT Transformer Exception in Response (' + name + ')',\n        detail: 'Response contains Java XSLT transformer exception: ' + name + '\\nConfirms XSLT processing — test for injection via controlled stylesheet or template parameters',\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection A3: xsl:vendor / system-property values reflected ---\n  const systemPropReflected = /xsl:vendor|xsl:version|xsl:vendor-url/i;\n  if (systemPropReflected.test(respBody) && code === 200) {\n    findings.push({\n      type: 'vendor-error',\n      title: 'DETECT: XSLT system-property() Value Reflected in Response',\n      detail: 'Response contains reflected xsl:vendor, xsl:version, or xsl:vendor-url values\\nIndicates XSLT template is processing user-controlled input and reflecting system-property() output\\nThis confirms XSLT injection with read access to processor metadata',\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection A4: \"not valid XSLT\" error string ---\n  if (/not valid XSLT/i.test(respBody)) {\n    findings.push({\n      type: 'vendor-error',\n      title: 'DETECT: XSLT Validation Error in Response',\n      detail: '\"not valid XSLT\" error confirms active XSLT processing in this endpoint\\nInject into stylesheet/template parameters with XSLT 1.0 payload',\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection B: Request surface — XSLT-related parameters ---\n  const fullUrl = path + '?' + query;\n\n  // Solr XSLT response writer: wt=xslt\n  const isSolrXslt = /[?&]wt=xslt/i.test('?' + query);\n  // Solr tr= template selector\n  const hasSolrTr = /[?&]tr=[^&]+/i.test('?' + query);\n  // Generic stylesheet/transform parameters with path-like values\n  const xsltParamRe = /[?&](stylesheet|xsl|xslt|transform|template)=[^&\\s]{2,}/i;\n  const hasXsltParam = xsltParamRe.test('?' + query) || xsltParamRe.test(reqBody);\n  // File upload with .xsl or .xslt extension\n  const isXslUpload = reqContentType.includes('multipart') && /filename=\"[^\"]*\\.xslt?\"/i.test(reqBody);\n  // Solr admin path\n  const isSolrPath = /\\/solr\\//i.test(path);\n\n  if (isSolrXslt) {\n    findings.push({\n      type: 'request-surface',\n      title: 'DETECT: Solr XSLT Response Writer Parameter (wt=xslt)',\n      detail: 'Request uses wt=xslt parameter — Solr XSLT response writer\\nThis is the attack vector for CVE-2013-6397 (Solr XSLT injection RCE)\\nTest: append &tr=payload.xsl pointing to attacker-controlled stylesheet\\nAlso test with tr= pointing to local Solr XSLT templates for SSRF',\n      confidence: 'High',\n    });\n  } else if (hasXsltParam) {\n    const paramMatch = ('?' + query).match(xsltParamRe) || reqBody.match(xsltParamRe);\n    const paramName = paramMatch ? paramMatch[1] : 'xslt-param';\n    findings.push({\n      type: 'request-surface',\n      title: 'DETECT: XSLT Parameter in Request (' + paramName + '=)',\n      detail: 'Request contains XSLT/stylesheet parameter: ' + paramName + '\\nTest with attacker-controlled stylesheet URL to achieve SSRF\\nEscalate to RCE via: <xsl:value-of select=\"php:function(\\'exec\\',\\'id\\')\"/> or Java extension functions',\n      confidence: 'Medium',\n    });\n  }\n\n  if (isXslUpload) {\n    findings.push({\n      type: 'request-surface',\n      title: 'DETECT: XSL/XSLT File Upload',\n      detail: 'File upload endpoint accepting .xsl or .xslt file\\nIf the server processes this stylesheet, inject XSLT payload for:\\n- SSRF via <xsl:value-of select=\"document(\\'http://169.254.169.254/latest/meta-data/\\')\">\\n- RCE via processor extension functions\\n- File read via document(\\'/etc/passwd\\')',\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection C: Solr XSLT surface indicators in response ---\n  const hasSolrResponseHeader = /\"responseHeader\"/.test(respBody) && /\"QTime\"/.test(respBody);\n  const isSolrPort8983 = /:(8983)\\//.test(request.getHost() + ':' + (request.getPort ? request.getPort() : ''));\n\n  if (hasSolrResponseHeader && (isSolrPath || isSolrPort8983 || isSolrXslt || hasSolrTr)) {\n    findings.push({\n      type: 'solr-surface',\n      title: 'DETECT: Solr XSLT Attack Surface',\n      detail: 'Solr JSON response detected at a Solr-indicative path or port\\nSolr XSLT response writer (wt=xslt) allows attacker to specify arbitrary XSL templates\\nCVE-2013-6397: unauthenticated RCE via crafted XSLT stylesheet\\nTest: GET /solr/<collection>/select?q=*&wt=xslt&tr=<attacker>.xsl\\nAlso test: /solr/admin/cores, /solr/#/ for unauthenticated admin access',\n      confidence: 'High',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = 'detect:hunt-xslt-processing-surface:' + host + ':' + path + ':' + slug;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: 'Host: ' + host + '\\nPath: ' + path + '\\nMethod: ' + method + '\\nConfidence: ' + f.confidence + '\\n' + f.detail + '\\nSkill: ~/.claude/skills/xslt-injection/',\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "XSLT Processing Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "0062fb05-6272-4d14-87ae-36689e04c96c",
+  "kind": "passive",
+  "name": "XSLT Processing Surface"
+}

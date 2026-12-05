@@ -1,0 +1,185 @@
+{
+  "description": "Detects hidden parameter discovery signals including unknown parameter error responses, debug/admin query parameters, and 405 responses on non-standard HTTP methods",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Hidden Parameter Surface\n * ID: hunt-hidden-parameter-surface\n * Category: Request Manipulation\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/hidden-parameters/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const query = request.getQuery();\n  const respBody = response.getBody()?.toText() ?? '';\n  const respBodyLower = respBody.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: Unknown parameter error responses ---\n  const paramErrorPatterns = [\n    'unknown parameter', 'invalid parameter', 'unexpected parameter',\n    'unexpected field', 'unrecognized field', 'parameter is not allowed',\n    'unknown field', 'invalid field', 'not a valid parameter',\n    'unrecognized parameter', 'not a recognized parameter',\n  ];\n  const paramErrorHit = paramErrorPatterns.find(p => respBodyLower.includes(p));\n\n  if (paramErrorHit) {\n    findings.push({\n      title: 'DETECT: Unknown Parameter Error Response',\n      detail: `Response contains parameter validation message: \"${paramErrorHit}\"\\nThe application explicitly validates parameter names — this confirms a whitelist exists\\nFuzz with common parameter names (debug, admin, verbose, internal, role, id) to discover hidden/undocumented parameters`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: Debug/admin parameter indicators ---\n  const debugParams = ['debug', 'admin', 'test', 'verbose', 'internal', 'dev', 'staging'];\n  const queryLower = query.toLowerCase();\n  const activeDebugParams = debugParams.filter(p => {\n    const re = new RegExp(`[?&]${p}=`, 'i');\n    return re.test(query) || re.test(`?${query}`);\n  });\n\n  if (activeDebugParams.length > 0) {\n    findings.push({\n      title: 'DETECT: Debug/Admin Parameter in Request',\n      detail: `Query string contains debug/admin parameters: ${activeDebugParams.join(', ')}\\nQuery: ${query.substring(0, 200)}\\nThese parameters may enable verbose error output, bypass authentication, expose internal data, or change application behavior\\nTest with different values (true, 1, yes) and observe response changes`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 3: 405 Method Not Allowed on non-standard methods ---\n  if (code === 405) {\n    const standardMethods = ['GET', 'POST', 'HEAD', 'OPTIONS'];\n    if (!standardMethods.includes(method.toUpperCase())) {\n      const allowHeader = lowerHeaders(response.getHeaders())['allow']?.[0] ?? '';\n      findings.push({\n        title: 'DETECT: 405 Method Not Allowed — Method Dispatcher Active',\n        detail: `${method} ${path} returned 405 Method Not Allowed\\n${allowHeader ? `Allow header: ${allowHeader}` : 'No Allow header returned'}\\nThe server has an active method dispatcher that rejects unsupported methods\\nTest with: PUT, DELETE, PATCH, TRACE, CONNECT, and method override headers\\nMethod tampering can bypass access controls on state-changing operations`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-hidden-param:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Fuzz for hidden parameters using wordlists and probe method dispatcher with non-standard HTTP methods\\nSkill: ~/.claude/skills/hidden-parameters/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Hidden Parameter Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(unknown parameter|invalid parameter|unexpected parameter|unexpected field)\" OR req.query.regex:\"(?i)(debug|admin|test|verbose)=\" OR resp.code.eq:405",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "a1c1b3f7-63e0-4aae-9f18-c72e3c3f2872",
+  "kind": "passive",
+  "name": "Hidden Parameter Surface"
+}

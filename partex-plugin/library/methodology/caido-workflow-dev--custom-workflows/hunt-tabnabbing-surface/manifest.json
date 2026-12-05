@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects reverse tabnabbing surface including target=_blank without noopener, window.open without noopener, and user-generated content areas with external links",
+  "id": "hunt-tabnabbing-surface",
+  "name": "Tabnabbing Surface",
+  "version": "1.0.0"
+}

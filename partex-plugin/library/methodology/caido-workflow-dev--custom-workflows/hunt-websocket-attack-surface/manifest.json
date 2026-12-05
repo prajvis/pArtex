@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects WebSocket upgrade endpoints, protocols, compression, authentication gaps, ACAO misconfiguration, SameSite cookie issues, and CSWSH vectors",
+  "id": "hunt-websocket-attack-surface",
+  "name": "WebSocket Attack Surface",
+  "version": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects CSV and spreadsheet export endpoints, unescaped formula characters in CSV responses, and formula injection probes in request parameters",
+  "id": "hunt-csv-formula-injection",
+  "name": "CSV / Formula Injection Surface",
+  "version": "1.0.0"
+}

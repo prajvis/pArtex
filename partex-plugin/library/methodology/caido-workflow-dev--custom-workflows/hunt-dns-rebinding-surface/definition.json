@@ -1,0 +1,185 @@
+{
+  "description": "Detects DNS rebinding attack surface including cloud IMDS metadata leaks, TOCTOU timing signals on URL-accepting params, URL parameter surfaces, and accessible localhost daemon ports",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: DNS Rebinding Surface\n * ID: hunt-dns-rebinding-surface\n * Category: Server-Side Request\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/dns-rebinding/\n * Community overlap: none\n */\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const port = request.getPort();\n  const query = request.getQuery();\n  const roundtrip = response.getRoundtripTime();\n  const respBody = response.getBody()?.toText() ?? '';\n  const respBodyLower = respBody.toLowerCase();\n\n  const findings = [];\n\n  // --- Detection 1: IMDS / cloud metadata access indicators in response ---\n  const imdsPatterns = [\n    'iam/security-credentials', 'instance-identity',\n    'meta-data/ami-id', 'meta-data/hostname', 'meta-data/local-ipv4',\n    'computemetadata', 'metadata-flavor',\n  ];\n  const imdsHit = imdsPatterns.find(p => respBodyLower.includes(p));\n\n  if (imdsHit) {\n    findings.push({\n      title: 'DETECT: Cloud Metadata in Response (IMDS Leak)',\n      detail: `Response contains cloud metadata indicator: \"${imdsHit}\"\\nIMDS data in web responses means the server fetched from 169.254.169.254 or equivalent\\nThis is exploitable via DNS rebinding: resolve attacker domain to the target, then rebind to 169.254.169.254\\nExtract IAM credentials, instance identity, and network configuration`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: TOCTOU timing signals ---\n  if (roundtrip > 3000) {\n    const urlParamRe = /[?&](url|webhook|callback|fetch|src|endpoint|uri|href|link|target|redirect|proxy|import_url|source_url|feed_url|image_url|avatar_url|dest)=/i;\n    const hasUrlParam = urlParamRe.test(query) || urlParamRe.test(`?${query}`);\n\n    if (hasUrlParam) {\n      findings.push({\n        title: 'DETECT: Slow URL Fetch — TOCTOU DNS Rebinding Candidate',\n        detail: `Roundtrip: ${roundtrip}ms with URL-accepting parameter in request\\nSlow server-side fetch suggests DNS resolution + HTTP request cycle\\nDNS rebinding exploits the time-of-check-to-time-of-use gap: first DNS lookup resolves to allowed IP, second resolves to internal IP\\nUse a DNS rebinding service (e.g., rbndr.us, rebind.it) to alternate between external and 169.254.169.254`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 3: URL-accepting parameters in request ---\n  const urlParams = [\n    'url', 'webhook', 'callback', 'proxy', 'fetch', 'import_url',\n    'source_url', 'feed_url', 'image_url', 'avatar_url', 'endpoint',\n    'src', 'dest', 'target', 'redirect', 'href', 'link', 'uri',\n  ];\n  const queryLower = query.toLowerCase();\n  const presentUrlParams = urlParams.filter(p => {\n    const re = new RegExp(`[?&]${p}=`, 'i');\n    return re.test(query) || re.test(`?${query}`);\n  });\n\n  if (presentUrlParams.length > 0) {\n    findings.push({\n      title: 'DETECT: URL-Accepting Parameter — DNS Rebinding Surface',\n      detail: `Request contains URL-accepting parameters: ${presentUrlParams.join(', ')}\\nQuery: ${query.substring(0, 200)}\\nURL parameters that trigger server-side fetches are DNS rebinding targets\\nThe server resolves the domain, validates it, then fetches — rebind DNS between validation and fetch to hit internal services`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 4: Localhost daemon ports ---\n  const localhostPorts = [9222, 9229, 8080, 3000, 3001, 4200, 5000, 8000, 8888];\n  if (localhostPorts.includes(port) && code === 200) {\n    findings.push({\n      title: 'DETECT: Localhost Daemon Port Accessible',\n      detail: `Port ${port} returned 200 OK — common local development/debug service port\\nPort mapping: 9222=Chrome DevTools, 9229=Node.js inspector, 8080=HTTP proxy, 3000/3001=dev server, 4200=Angular, 5000=Flask, 8000=Django, 8888=Jupyter\\nIf accessible externally, DNS rebinding can target these services to: execute code (DevTools), read files (Node inspector), or access internal APIs`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-dns-rebind:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nPort: ${port}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Use DNS rebinding tools (rbndr.us, singularity) to test TOCTOU exploitation. Check if URL parameters trigger server-side fetches. Verify IMDS access with metadata credential extraction.\\nSkill: ~/.claude/skills/dns-rebinding/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "DNS Rebinding Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(iam/security-credentials|instance-identity|meta-data/ami-id|computeMetadata)\" OR (resp.roundtrip.gt:3000 AND req.query.regex:\"(?i)(url|webhook|callback|fetch|endpoint)=\") OR req.query.regex:\"(?i)(url|webhook|callback|proxy|fetch|import_url|source_url)=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "717ed9ea-c7e0-4a5d-8b21-63be17d08eea",
+  "kind": "passive",
+  "name": "DNS Rebinding Surface"
+}

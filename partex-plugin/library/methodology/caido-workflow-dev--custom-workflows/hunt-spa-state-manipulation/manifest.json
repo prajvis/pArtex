@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects SPA state manipulation surface including client-side auth state flags, route guard patterns, SPA state management store exposure, and JWT tokens in HTML/JS responses",
+  "id": "hunt-spa-state-manipulation",
+  "name": "SPA State Manipulation",
+  "version": "1.0.0"
+}

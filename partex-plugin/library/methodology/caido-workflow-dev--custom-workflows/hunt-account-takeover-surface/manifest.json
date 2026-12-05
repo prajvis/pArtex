@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects account takeover signals including leaked auth tokens, weak session cookies, CSRF on auth actions, reset parameter pollution, host header reflection on reset flows, and invitation flow abuse",
+  "id": "hunt-account-takeover-surface",
+  "name": "Account Takeover Surface",
+  "version": "1.0.0"
+}

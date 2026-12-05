@@ -1,0 +1,185 @@
+{
+  "description": "Detects client-side path traversal including traversal sequences in request paths, SPA authenticated API calls, dynamic API path segments, and state-changing requests with auth tokens sent to traversed paths",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Client-Side Path Traversal\n * ID: hunt-client-side-path-traversal\n * Category: File Handling\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/client-side-path-traversal/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n\n  const findings = [];\n\n  // --- Detection 1: Traversal sequences in path ---\n  const traversalPatterns = [\n    { re: /\\.\\.\\//, label: '../ (literal traversal)' },\n    { re: /\\.\\.\\\\/, label: '..\\\\ (backslash traversal)' },\n    { re: /%2e%2e%2f/i, label: '%2e%2e%2f (URL-encoded traversal)' },\n    { re: /%2e%2e%5c/i, label: '%2e%2e%5c (URL-encoded backslash traversal)' },\n    { re: /%252e%252e%252f/i, label: '%252e%252e%252f (double-encoded traversal)' },\n    { re: /%c0%ae%c0%ae/i, label: '%c0%ae%c0%ae (overlong UTF-8 traversal)' },\n    { re: /\\.\\.%2f/i, label: '..%2f (partial encoding)' },\n    { re: /%2e\\.\\//i, label: '%2e./ (partial encoding)' },\n  ];\n\n  const matchedTraversals = [];\n  for (const { re, label } of traversalPatterns) {\n    if (re.test(path)) {\n      matchedTraversals.push(label);\n    }\n  }\n\n  if (matchedTraversals.length > 0) {\n    findings.push({\n      title: 'DETECT: Path Traversal Sequences in URL',\n      detail: `Traversal sequences found in request path:\\n${matchedTraversals.map(m => '- ' + m).join('\\n')}\\nPath: ${path}\\nIf this request originates from client-side JavaScript, the traversal may redirect API calls to unintended endpoints`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: SPA API fetch with auth tokens (CSPT injection surface) ---\n  const isApiPath = /\\/api\\//i.test(path);\n  const hasXsrfToken = !!(reqHeaders['x-xsrf-token']?.[0]);\n  const hasCsrfToken = !!(reqHeaders['x-csrf-token']?.[0]);\n  const hasAuthHeader = !!(reqHeaders['authorization']?.[0]);\n  const hasAuthTokens = hasXsrfToken || hasCsrfToken || hasAuthHeader;\n\n  if (isApiPath && hasAuthTokens) {\n    const tokenTypes = [];\n    if (hasXsrfToken) tokenTypes.push('X-Xsrf-Token');\n    if (hasCsrfToken) tokenTypes.push('X-Csrf-Token');\n    if (hasAuthHeader) tokenTypes.push('Authorization');\n\n    findings.push({\n      title: 'DETECT: SPA Authenticated API Call',\n      detail: `API path: ${path}\\nAuth headers: ${tokenTypes.join(', ')}\\nSPA making authenticated API calls — if the path includes user-controlled segments (from URL hash, query params, or postMessage), an attacker can divert these authenticated requests to different API endpoints via path traversal`,\n      confidence: 'Low',\n    });\n  }\n\n  // --- Detection 3: Dynamic path segments (CSPT injection points) ---\n  // Match patterns like /api/v1/<uuid-or-id>/action or /api/users/<id>/profile\n  const dynamicSegmentRe = /\\/api\\/(?:v\\d+\\/)?(?:[^/]+\\/)*([0-9a-f]{8,}|[0-9]+)\\/[^/]+/i;\n  const dynamicMatch = path.match(dynamicSegmentRe);\n  if (dynamicMatch && hasAuthTokens) {\n    const idSegment = dynamicMatch[1];\n    findings.push({\n      title: 'DETECT: Dynamic API Path with Auth Token',\n      detail: `API path: ${path}\\nDynamic segment: ${idSegment}\\nAuthenticated API call with user-controllable path segment\\nIf the ID originates from client-side state (URL hash, query param, postMessage), replacing it with ../admin or ../other-endpoint may access unauthorized resources`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 4: Diverted fetch with auth (confirmed CSPT) ---\n  const stateMutatingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];\n  if (stateMutatingMethods.includes(method) && hasAuthTokens && matchedTraversals.length > 0) {\n    findings.push({\n      title: 'DETECT: Authenticated State-Changing Request with Traversal',\n      detail: `Method: ${method}\\nPath: ${path}\\nTraversal sequences: ${matchedTraversals.map(m => m.split(' ')[0]).join(', ')}\\nAuth tokens present — authenticated state-changing request sent to a traversed path\\nThis is a strong indicator of exploitable client-side path traversal (CSPT)\\nThe auth tokens are being sent to the traversed endpoint, enabling cross-endpoint attacks`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-client-side-path-traversal:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Identify where path segments originate in client-side code, then inject traversal sequences via URL fragment, query parameters, or postMessage\\nSkill: ~/.claude/skills/client-side-path-traversal/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Client-Side Path Traversal",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.cont:\"../\" OR req.raw.regex:\"(?i)%2e%2e(%2f|%5c)\" OR (req.path.cont:\"/api/\" AND req.raw.regex:\"(?i)(X-Xsrf-Token|X-Csrf-Token|Authorization)\")",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "70d55a71-b2b8-4a3a-9afc-e4eff265d859",
+  "kind": "passive",
+  "name": "Client-Side Path Traversal"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Surfaces Google API discovery document fetches, visibility-label query params (?labels=PANTHEON), and Proto-over-HTTP $rpc endpoints as candidates for surface enumeration",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Google Discovery Document Surface\n * ID: hunt-google-discovery-surface\n * Category: Cloud & Infrastructure\n * Colour: #3b82f6\n * Dedup: per-host-path-slug (multi-finding)\n * Skill refs: skills/google-discovery-documents/\n * Community overlap: none\n *\n * Detects two high-value Google discovery-related signals:\n *   1. /$discovery/rest fetches — surface for method enumeration\n *   2. ?labels=PANTHEON (and other visibility labels) — expanded surface\n *      gating that is not access-controlled\n *\n * Either signal is a candidate for sibling-host expansion (compare\n * googleapis.com / clients6.google.com / sandbox.googleapis.com / -pa\n * variants) and label-variant expansion (try other labels not yet seen).\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 2000000) return; // discovery docs can be larger than the default 500K cap\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const query = request.getQuery() ?? '';\n  const code = response.getCode();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Only fire on Google-owned hosts to keep noise low\n  const isGoogleHost = /\\.(googleapis|google|youtube|gmail|android|chromium|withgoogle|googleusercontent|clients6\\.google)\\.com$/i.test(host)\n    || /\\.googleadservices\\.com$/i.test(host);\n  if (!isGoogleHost) return;\n\n  const findings = [];\n\n  // --- 1. /$discovery/rest fetch ---\n  if (/\\/\\$discovery\\/rest/i.test(path) || /\\/%24discovery\\/rest/i.test(path)) {\n    let methodCount = null;\n    let title = null;\n    let description = null;\n    let isPrivate = false;\n\n    if (code === 200 && contentType.includes('json')) {\n      try {\n        const doc = JSON.parse(respBody);\n        title = doc.title || null;\n        description = doc.description || null;\n        isPrivate = /private/i.test(description ?? '') || /\\bgo\\//i.test(description ?? '');\n        // Count methods\n        const ids = [];\n        const walk = (n) => {\n          if (n && typeof n === 'object') {\n            if (Array.isArray(n)) {\n              for (const v of n) walk(v);\n            } else {\n              if (typeof n.id === 'string' && typeof n.path === 'string') ids.push(n.id);\n              for (const v of Object.values(n)) walk(v);\n            }\n          }\n        };\n        walk(doc);\n        methodCount = ids.length;\n      } catch (_) {\n        // not JSON or malformed; ignore\n      }\n    }\n\n    const methodSummary = methodCount !== null ? ` (${methodCount} methods)` : '';\n    const privateMarker = isPrivate ? ' [PRIVATE API]' : '';\n    findings.push({\n      title: `DETECT: Google Discovery Document Fetched${methodSummary}${privateMarker}`,\n      slug: 'discovery-fetch',\n      detail: [\n        `Host: ${host}`,\n        `Discovery URL: ${request.getUrl()}`,\n        title ? `Doc title: ${title}` : '',\n        description ? `Doc description: ${description}` : '',\n        methodCount !== null ? `Methods exposed: ${methodCount}` : 'Could not parse method count (response may be non-JSON or 4xx).',\n        '',\n        `Next:`,\n        `  1. Save this discovery doc as a baseline.`,\n        `  2. Diff the method list against URL paths the JS actually calls on ${host} — the delta is untested attack surface.`,\n        `  3. Try sibling hosts: replace .googleapis.com with .clients6.google.com / .sandbox.googleapis.com / -pa.googleapis.com.`,\n        `  4. Try labelled variants: add ?labels=PANTHEON / INTERNAL / GAS / GMAIL / ALPHA / BETA / PARTNER and diff method lists.`,\n        `  5. For nested message types referenced as type.googleapis.com/<package>.<Message>, look up the proto in https://github.com/googleapis/googleapis or use req2proto for google.internal.* packages.`,\n        `See skills/google-discovery-documents/`,\n      ].filter(Boolean).join('\\n'),\n      confidence: 'High',\n    });\n  }\n\n  // --- 2. Visibility-label query parameter ---\n  // Match ?labels=<value> or &labels=<value>\n  const labelMatch = query.match(/(?:^|&)labels=([A-Za-z0-9_,]+)/);\n  if (labelMatch) {\n    const labelValue = labelMatch[1];\n    findings.push({\n      title: `DETECT: Google Visibility Label \"${labelValue}\" in Query`,\n      slug: `label-${labelValue.replace(/[^A-Za-z0-9]/g, '').substring(0, 20).toLowerCase()}`,\n      detail: [\n        `Visibility label: ${labelValue}`,\n        `Host: ${host}`,\n        `Path: ${path}`,\n        ``,\n        `?labels=<value> is a feature flag, NOT an access control boundary. Servers register additional methods at request time when the label is present. Anyone with a working API key can call the labeled methods.`,\n        ``,\n        `Next:`,\n        `  1. Fetch the discovery document with and without this label and diff method lists.`,\n        `     Example: GET ${host}/$discovery/rest?key=<KEY>&labels=${labelValue}`,\n        `  2. Try other labels not yet seen: PANTHEON, INTERNAL, GAS, GMAIL, ALPHA, BETA, PARTNER, EXTERNAL.`,\n        `  3. The labeled method delta is high-priority attack surface (often internal-only methods exposed via the same auth as public methods).`,\n        `See skills/google-api-authentication/references/visibility-labels-pantheon.md`,\n      ].join('\\n'),\n      confidence: 'High',\n    });\n  }\n\n  // --- 3. /$rpc/ Proto-over-HTTP RPC endpoint ---\n  if (/\\/\\$rpc\\//i.test(path) || /\\/%24rpc\\//i.test(path)) {\n    // Extract service and method from URL like /$rpc/google.cloud.X.v1.Service/Method\n    const rpcMatch = path.match(/\\$rpc\\/([A-Za-z0-9_.]+)\\/([A-Za-z0-9_]+)/);\n    if (rpcMatch) {\n      const service = rpcMatch[1];\n      const method = rpcMatch[2];\n      findings.push({\n        title: `DETECT: Google Proto-over-HTTP RPC Endpoint`,\n        slug: 'rpc-endpoint',\n        detail: [\n          `Host: ${host}`,\n          `Service: ${service}`,\n          `Method: ${method}`,\n          ``,\n          `Service name is the protobuf package + service. Cross-reference https://github.com/googleapis/googleapis for the full proto definition (request/response messages, scopes, HTTP bindings).`,\n          `For google.internal.* packages (no public proto), use req2proto with -p ${service}.<RequestMessage> against the ProtoJSON variant of this endpoint.`,\n          ``,\n          `Switch Content-Type to application/json+protobuf and probe with [1,2,...,30] body to invoke the schema-leaking error oracle.`,\n          `See skills/google-protobuf/references/proto-over-http-format.md`,\n        ].join('\\n'),\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Create findings with dedup ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-google-discovery-surface:${host}:${path}:${f.slug}`;\n    const exists = await sdk.findings.exists({ dedupeKey });\n    if (exists) continue;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: [\n        `Host: ${host}`,\n        `Path: ${path}`,\n        `Confidence: ${f.confidence}`,\n        f.detail,\n        `Skill: ~/.claude/skills/google-discovery-documents/`,\n      ].join('\\n'),\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Google Discovery Document Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "id": 5,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.cont:\"$discovery/rest\" OR req.path.cont:\"%24discovery/rest\" OR req.path.cont:\"/$rpc/\" OR req.path.cont:\"/%24rpc/\" OR req.query.cont:\"labels=PANTHEON\" OR req.query.cont:\"labels=INTERNAL\" OR req.query.cont:\"labels=GAS\" OR req.query.cont:\"labels=GMAIL\" OR req.query.cont:\"labels=ALPHA\" OR req.query.cont:\"labels=BETA\" OR req.query.cont:\"labels=PARTNER\" OR req.query.cont:\"labels=EXTERNAL\"",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Matches HTTPQL",
+        "version": "0.1.0"
+      }
+    ]
+  },
+  "id": "93e419a1-5622-4216-abf9-360801203674",
+  "kind": "passive",
+  "name": "Google Discovery Document Surface"
+}

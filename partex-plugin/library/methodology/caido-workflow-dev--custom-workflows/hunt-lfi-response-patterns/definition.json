@@ -1,0 +1,185 @@
+{
+  "description": "Detects LFI and file inclusion indicators: PHP errors, source disclosure, PDF generation surfaces, and PHP wrapper patterns",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: LFI / File Inclusion Response Patterns\n * ID: hunt-lfi-response-patterns\n * Category: File Handling\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/file-inclusion/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if (respBody.length > 500000) return;\n  // Skip binary content types\n  if (respContentType.includes('image/') || respContentType.includes('audio/') || respContentType.includes('video/') || respContentType.includes('font/')) return;\n\n  const findings = [];\n\n  // --- Detection 1: PHP file inclusion errors ---\n  const phpIncludeErrors = [\n    { re: /Warning[^:]*:\\s*(include|require|require_once|include_once)\\([^)]*\\).*failed to open stream/i, name: 'PHP include() error' },\n    { re: /Warning:\\s*file_get_contents\\([^)]*\\):\\s*failed to open stream/i, name: 'PHP file_get_contents() error' },\n    { re: /open_basedir restriction in effect/i, name: 'PHP open_basedir restriction' },\n    { re: /Warning:\\s*iconv\\(\\):\\s*Detected an illegal character/i, name: 'PHP iconv error (filter chain oracle)' },\n    { re: /Fatal error:.*include/i, name: 'PHP fatal include error' },\n    { re: /Stream wrapper \\([a-z]+\\) is not allowed/i, name: 'PHP stream wrapper blocked' },\n  ];\n\n  for (const { re, name } of phpIncludeErrors) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: PHP File Inclusion Error (${name})`,\n        detail: `Response contains ${name}\\nThis confirms PHP file operations are processing user input\\nTest with php://filter wrappers for arbitrary file read`,\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 2: PHP source code disclosure ---\n  if (code === 200) {\n    // Check for PHP source appearing in non-PHP content type\n    if (!respContentType.includes('php') && !respContentType.includes('html')) {\n      if (/<\\?php\\s/.test(respBody) || /<\\?=/.test(respBody)) {\n        findings.push({\n          title: 'DETECT: PHP Source Code Disclosure',\n          detail: `PHP source code visible in response with Content-Type: ${respContentType}\\nFile may be served raw instead of executed`,\n          confidence: 'High',\n        });\n      }\n    }\n  }\n\n  // --- Detection 3: Server configuration file contents ---\n  const configPatterns = [\n    { re: /\\[MySQL\\][\\s\\S]{0,200}password\\s*=/im, name: 'MySQL config with password' },\n    { re: /ServerRoot\\s+\"[^\"]+\"/m, name: 'Apache httpd.conf content' },\n    { re: /DocumentRoot\\s+\"[^\"]+\"/m, name: 'Apache DocumentRoot directive' },\n    { re: /<connectionStrings?>[\\s\\S]{0,500}<add\\s/im, name: '.NET connection string' },\n    { re: /DB_PASSWORD\\s*=\\s*[^\\s]+/m, name: 'environment DB_PASSWORD' },\n    { re: /DATABASE_URL\\s*=\\s*[^\\s]+/m, name: 'environment DATABASE_URL' },\n    { re: /DATABASES\\s*=\\s*\\{[\\s\\S]{0,300}'PASSWORD'/m, name: 'Django DATABASES config' },\n    { re: /jdbc:mysql:\\/\\/|jdbc:postgresql:\\/\\//m, name: 'JDBC connection string' },\n  ];\n\n  for (const { re, name } of configPatterns) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: Configuration File Content (${name})`,\n        detail: `Response contains server configuration content: ${name}\\nLikely successful file read or inclusion`,\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 4: PHP wrapper patterns in request ---\n  const fullInput = path + '?' + query + ' ' + reqBody;\n  const wrapperPatterns = [\n    { re: /php:\\/\\/filter/i, name: 'php://filter' },\n    { re: /php:\\/\\/input/i, name: 'php://input' },\n    { re: /data:\\/\\/text\\/plain/i, name: 'data://' },\n    { re: /phar:\\/\\//i, name: 'phar://' },\n    { re: /zip:\\/\\//i, name: 'zip://' },\n    { re: /expect:\\/\\//i, name: 'expect://' },\n    { re: /convert\\.base64-encode/i, name: 'base64 filter chain' },\n    { re: /convert\\.iconv/i, name: 'iconv filter chain' },\n  ];\n\n  for (const { re, name } of wrapperPatterns) {\n    if (re.test(fullInput)) {\n      findings.push({\n        title: `DETECT: PHP Wrapper in Request (${name})`,\n        detail: `Request contains PHP stream wrapper: ${name}\\nStatus: ${code}\\n${code >= 200 && code < 300 ? 'Wrapper may have been processed — check response for file content' : 'Wrapper was sent — check if server accepts it'}`,\n        confidence: code >= 200 && code < 300 ? 'High' : 'Medium',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 5: PDF generation / export endpoints ---\n  const isPdfExport = (\n    respContentType.includes('application/pdf') ||\n    (respHeaders['content-disposition']?.[0] ?? '').includes('.pdf') ||\n    /[?&](export|format|download|print|output)=pdf/i.test('?' + query) ||\n    /\\/(export|generate-pdf|download|invoice|report|pdf)\\b/i.test(path)\n  );\n\n  if (isPdfExport && (method === 'POST' || method === 'GET') && code === 200) {\n    // Check for known vulnerable PDF libraries in response\n    const pdfLibs = [\n      { re: /mPDF/i, name: 'mPDF' },\n      { re: /dompdf/i, name: 'dompdf' },\n      { re: /PD4ML/i, name: 'PD4ML' },\n      { re: /wkhtmltopdf/i, name: 'wkhtmltopdf' },\n    ];\n\n    let libName = 'unknown';\n    for (const { re, name } of pdfLibs) {\n      if (re.test(respBody)) {\n        libName = name;\n        break;\n      }\n    }\n\n    findings.push({\n      title: 'DETECT: PDF Generation Endpoint',\n      detail: `PDF export/generation endpoint detected\\nLibrary: ${libName}\\nTest for SSRF via HTML injection in template, LFI via annotation/attachment tags\\nCheck for: <annotation>, @font-face src, <pd4ml:attachment>, <link rel=stylesheet>`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 6: SCSS/SASS compiler errors leaking file content ---\n  if (/Error:\\s*Invalid CSS after/i.test(respBody) || /SassError|SyntaxError.*scss/i.test(respBody)) {\n    findings.push({\n      title: 'DETECT: SCSS/SASS Compiler Error',\n      detail: 'Response contains SCSS/SASS compiler error\\nMay leak file contents via @import directive injection\\nTest with: @import \"/etc/passwd\"',\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 7: Lucee/ColdFusion admin and error paths ---\n  const cflmPaths = /\\/(lucee|railo|cfide|cf_scripts)\\//i;\n  if (cflmPaths.test(path) && code === 200) {\n    findings.push({\n      title: 'DETECT: CFML Admin/Debug Path Accessible',\n      detail: `CFML admin or debug path accessible: ${path}\\nTest for LFI via error mapping, admin panel exploitation`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 8: Document conversion endpoints ---\n  const docConversionPaths = /\\/(convert|preview|render|transform|export)\\b/i;\n  const reqContentType = (lowerHeaders(request.getHeaders())['content-type']?.[0] ?? '').toLowerCase();\n  const isDocUpload = reqContentType.includes('multipart') && (\n    /filename=\"[^\"]*\\.(docx|xlsx|odt|ods|pptx|eps|rtf)\"/i.test(reqBody)\n  );\n\n  if (docConversionPaths.test(path) && isDocUpload && code === 200) {\n    findings.push({\n      title: 'DETECT: Document Conversion Endpoint',\n      detail: 'Document conversion endpoint accepting office/document uploads\\nTest for: LibreOffice OLE text section LFI, macro execution, external entity references',\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 9: Base64-encoded file content in response ---\n  if (code === 200 && respContentType.includes('json')) {\n    // Look for large base64 blobs that might be file contents\n    const b64Match = respBody.match(/\"[^\"]*\":\\s*\"([A-Za-z0-9+/]{100,}={0,2})\"/);\n    if (b64Match) {\n      try {\n        const decoded = atob(b64Match[1].substring(0, 40));\n        // Check if decoded content looks like a file\n        if (/root:|<\\?php|<\\?xml|#!\\/bin|-----BEGIN/.test(decoded)) {\n          findings.push({\n            title: 'DETECT: Base64-Encoded File Content in Response',\n            detail: `Large base64 blob in JSON response decodes to file-like content\\nMay indicate php://filter base64 read or encoded file disclosure`,\n            confidence: 'High',\n          });\n        }\n      } catch (e) {\n        // Not valid base64, skip\n      }\n    }\n  }\n\n  // --- Detection 10: Unix/Windows file content in response (successful LFI) ---\n  if (code === 200) {\n    const lfiContentPatterns = [\n      { re: /root:x:0:0:/, name: '/etc/passwd content' },\n      { re: /daemon:x:[0-9]+:[0-9]+:/, name: '/etc/passwd content (daemon)' },\n      { re: /\\[boot loader\\]/i, name: 'Windows boot.ini content' },\n      { re: /^\\[extensions\\]\\s*$/m, name: 'Windows win.ini content' },\n      { re: /-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/, name: 'private key in response' },\n    ];\n\n    for (const { re, name } of lfiContentPatterns) {\n      if (re.test(respBody)) {\n        findings.push({\n          title: `DETECT: LFI File Content in Response (${name})`,\n          detail: `Response contains ${name}\\nThis indicates successful file inclusion or read`,\n          confidence: 'High',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 11: Session file content patterns ---\n  if (code === 200 && /\\w+\\|s:\\d+:\"[^\"]*\";/.test(respBody)) {\n    findings.push({\n      title: 'DETECT: PHP Serialized Session Data in Response',\n      detail: 'Response contains PHP serialized session format (key|s:N:\"value\";)\\nLikely LFI reading session files — test session poisoning for RCE',\n      confidence: 'High',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-lfi-response:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/file-inclusion/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "LFI / File Inclusion Response Patterns",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "894ca1fa-a65b-4113-a732-df09459c3d6c",
+  "kind": "passive",
+  "name": "LFI / File Inclusion Response Patterns"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects HTTP verb tampering attack surfaces: method override headers, _method= spoofing, 405 responses on API paths, and Allow header method enumeration",
+  "id": "hunt-verb-tampering-surface",
+  "name": "Verb Tampering Surface",
+  "version": "1.0.0"
+}

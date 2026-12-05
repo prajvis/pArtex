@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects dangerous DOM sinks paired with taint sources in JavaScript responses for DOM XSS discovery",
+  "id": "hunt-dom-sink-collector",
+  "name": "DOM Sink Collector",
+  "version": "1.0.0"
+}

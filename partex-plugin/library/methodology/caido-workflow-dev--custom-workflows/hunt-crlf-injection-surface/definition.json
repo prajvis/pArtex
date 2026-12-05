@@ -1,0 +1,185 @@
+{
+  "description": "Detects CRLF injection surfaces: CRLF sequences in request URLs, parameter reflection in response headers, and redirect Location header reflection",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: CRLF Injection Surface\n * ID: hunt-crlf-injection-surface\n * Category: Injection\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/crlf-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n\n  // --- Detection 1: CRLF sequences in URL (path + query) ---\n  const fullUrl = path + (query ? '?' + query : '');\n\n  const crlfPatterns = [\n    { re: /%0d%0a/i, name: '%0d%0a (URL-encoded CRLF)' },\n    { re: /%0a(?!%)/i, name: '%0a (URL-encoded LF)' },\n    { re: /%0d(?!%)/i, name: '%0d (URL-encoded CR)' },\n    { re: /%250d%250a/i, name: '%250d%250a (double-encoded CRLF)' },\n    { re: /%250a/i, name: '%250a (double-encoded LF)' },\n    { re: /%250d/i, name: '%250d (double-encoded CR)' },\n    { re: /%u000d/i, name: '%u000d (Unicode CR)' },\n    { re: /%u000a/i, name: '%u000a (Unicode LF)' },\n    { re: /%E5%98%8A/i, name: '%E5%98%8A (UTF-8 multibyte LF bypass)' },\n    { re: /%E5%98%8D/i, name: '%E5%98%8D (UTF-8 multibyte CR bypass)' },\n    { re: /\\\\r\\\\n/, name: '\\\\r\\\\n literal in parameter' },\n    { re: /\\\\n/, name: '\\\\n literal in parameter' },\n  ];\n\n  for (const { re, name } of crlfPatterns) {\n    if (re.test(fullUrl)) {\n      findings.push({\n        title: `DETECT: CRLF Sequence in Request URL (${name})`,\n        detail: `CRLF injection character sequence detected in URL: ${name}\\nStatus: ${code}\\nIf this value is reflected in a response header (e.g. Location, Set-Cookie), header injection is confirmed\\nTest: inject header payloads — %0d%0aX-Injected: value%0d%0a\\nTest Set-Cookie injection for session fixation\\nTest Location injection for open redirect + CRLF chain`,\n        confidence: 'Medium',\n        slug: 'CRLFUrl',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 2: Header value reflection detection ---\n  // Parse all query parameters\n  const queryParams = [];\n  if (query) {\n    for (const pair of query.split('&')) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1) {\n        try {\n          const paramName = decodeURIComponent(pair.substring(0, eqIdx));\n          const paramValue = decodeURIComponent(pair.substring(eqIdx + 1));\n          queryParams.push({ name: paramName, value: paramValue });\n        } catch (_) {\n          // Malformed encoding — use raw\n          queryParams.push({\n            name: pair.substring(0, eqIdx),\n            value: pair.substring(eqIdx + 1),\n          });\n        }\n      }\n    }\n  }\n\n  // Common values to skip (too generic to be meaningful reflections)\n  const skipValues = new Set(['true', 'false', 'en', 'json', 'html', 'xml', 'text', 'get', 'post', '1', '0', 'null', 'undefined']);\n\n  // Interesting response headers to check for reflection\n  const interestingRespHeaders = [\n    'location',\n    'set-cookie',\n    'content-type',\n    'content-language',\n    'access-control-allow-origin',\n    'x-redirect-to',\n    'x-location',\n    'refresh',\n  ];\n\n  // Also check any x-custom-* headers\n  const allRespHeaderNames = Object.keys(respHeaders);\n  for (const hName of allRespHeaderNames) {\n    if (hName.startsWith('x-') && !interestingRespHeaders.includes(hName)) {\n      interestingRespHeaders.push(hName);\n    }\n  }\n\n  for (const { name: paramName, value: paramValue } of queryParams) {\n    // Skip short or common values\n    if (paramValue.length < 3) continue;\n    if (skipValues.has(paramValue.toLowerCase())) continue;\n    if (/^\\d+$/.test(paramValue)) continue; // Skip pure numeric values\n\n    for (const hName of interestingRespHeaders) {\n      const headerValues = respHeaders[hName];\n      if (!headerValues) continue;\n\n      for (const hVal of headerValues) {\n        if (hVal.includes(paramValue)) {\n          findings.push({\n            title: `DETECT: Parameter Reflected in Response Header (${paramName} → ${hName})`,\n            detail: `Query parameter \"${paramName}\" value is reflected verbatim in response header \"${hName}\"\\nReflected value: ${paramValue.substring(0, 80)}\\nThis is a header injection surface — test with CRLF sequences to inject new headers\\nTest: ${paramName}=${encodeURIComponent(paramValue + '\\r\\nX-Injected: crlf-test')}\\nTest: ${paramName}=${encodeURIComponent(paramValue + '\\r\\nSet-Cookie: sess=injected; HttpOnly')}\\nTest Location-header injection for CRLF → open redirect chains`,\n            confidence: 'High',\n            slug: `HeaderReflect_${paramName.substring(0, 20)}_${hName}`,\n          });\n          break;\n        }\n      }\n    }\n  }\n\n  // --- Detection 3: Redirect response with Location header containing param value ---\n  const isRedirect = code >= 301 && code <= 308;\n  if (isRedirect) {\n    const locationHeader = respHeaders['location']?.[0] ?? '';\n    if (locationHeader) {\n      for (const { name: paramName, value: paramValue } of queryParams) {\n        if (paramValue.length < 3) continue;\n        if (skipValues.has(paramValue.toLowerCase())) continue;\n        if (/^\\d+$/.test(paramValue)) continue;\n\n        if (locationHeader.includes(paramValue)) {\n          findings.push({\n            title: `DETECT: Redirect Location Reflects Parameter Value (${paramName})`,\n            detail: `HTTP ${code} redirect: Location header reflects query parameter \"${paramName}\" value verbatim\\nLocation: ${locationHeader.substring(0, 120)}\\nReflected value: ${paramValue.substring(0, 80)}\\nHigh-confidence CRLF injection surface — Location header reflection is the primary exploitation vector\\nTest CRLF injection: ${paramName}=${encodeURIComponent(paramValue + '%0d%0aX-Injected: test')}\\nTest Set-Cookie injection via Location reflection for session fixation\\nTest XSS via javascript: URL if Location reflects user input without protocol check`,\n            confidence: 'High',\n            slug: `RedirectReflect_${paramName.substring(0, 20)}`,\n          });\n          break; // One redirect reflection finding per response\n        }\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-crlf-injection-surface:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/crlf-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "CRLF Injection Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "cd62706a-0e1b-47b4-b45d-9974a6b898ba",
+  "kind": "passive",
+  "name": "CRLF Injection Surface"
+}

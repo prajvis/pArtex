@@ -1,8 +1,16 @@
 {
   "name": "partex",
-  "version": "0.1.0",
-  "description": "Drive a self-hosted partex pentest tenant over MCP: authorization-first, scope-bound API reconnaissance and attack-surface methodology. The MCP is self-hosted (not bundled); see docs/self-hosted-mcp.md.",
-  "author": { "name": "Prajvis" },
-  "keywords": ["partex", "pentest", "security", "recon", "mcp"],
+  "version": "0.2.0",
+  "description": "Full kill-chain red-team framework for a self-hosted partex tenant: a hypothesis-driven engine (router + case ledger + evidence gate) over a 1687-skill library, plus deep API recon and ASM, all executed through the partex MCP sandbox. Self-hosted MCP (not bundled); see docs/self-hosted-mcp.md. Authorized testing only.",
+  "author": {
+    "name": "Prajvis"
+  },
+  "keywords": [
+    "partex",
+    "pentest",
+    "security",
+    "recon",
+    "mcp"
+  ],
   "skills": "./skills/"
 }

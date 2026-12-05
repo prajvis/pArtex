@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects CORS misconfigurations including wildcard with credentials, origin reflection, null origin trust, and missing CORS on credentialed API endpoints",
+  "id": "hunt-cors-misconfiguration",
+  "name": "CORS Misconfiguration Detector",
+  "version": "1.0.0"
+}

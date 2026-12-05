@@ -1,0 +1,185 @@
+{
+  "description": "Detects NoSQL injection surfaces: MongoDB operator patterns in requests, NoSQL error messages in responses, and NoSQL technology fingerprints",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: NoSQL Injection Surface\n * ID: hunt-nosql-injection-surface\n * Category: Injection\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/nosql-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n\n  // --- Detection 1: MongoDB operator injection patterns in request ---\n  const fullUrl = path + (query ? '?' + query : '');\n\n  // MongoDB operators in query string (direct and bracket-notation)\n  const mongoOperatorPatterns = [\n    { re: /[?&][^=]*\\[\\$(?:ne|gt|gte|lt|lte|in|nin|regex|exists|where|or|and|not)\\]=/i, name: 'MongoDB bracket-operator parameter' },\n    { re: /[?&][^=]*=\\$(?:where|gt|ne|regex|exists|nin|in|or|and|not)\\b/, name: 'MongoDB operator as parameter value' },\n    { re: /\\$where\\s*[:=]/, name: '$where operator' },\n    { re: /\\$gt\\s*[:=]/, name: '$gt operator' },\n    { re: /\\$ne\\s*[:=]/, name: '$ne operator' },\n    { re: /\\$regex\\s*[:=]/, name: '$regex operator' },\n    { re: /\\$exists\\s*[:=]/, name: '$exists operator' },\n    { re: /\\$nin\\s*[:=]/, name: '$nin operator' },\n    { re: /\\$in\\s*[:=]/, name: '$in operator' },\n    { re: /\\$or\\s*\\[/, name: '$or array operator' },\n    { re: /\\$and\\s*\\[/, name: '$and array operator' },\n  ];\n\n  let mongoOpFound = false;\n  for (const { re, name } of mongoOperatorPatterns) {\n    if (re.test(fullUrl) || re.test(reqBody)) {\n      const where = re.test(fullUrl) ? 'URL' : 'request body';\n      findings.push({\n        title: `DETECT: MongoDB Operator in Request (${name})`,\n        detail: `MongoDB operator injection pattern detected in ${where}: ${name}\\nStatus: ${code}\\nTest with: {$gt: \"\"}, {$regex: \".*\"}, {$where: \"sleep(5000)\"}\\nTest auth bypass: username[$ne]=invalid&password[$ne]=invalid`,\n        confidence: code >= 200 && code < 300 ? 'High' : 'Medium',\n        slug: 'MongoOp',\n      });\n      mongoOpFound = true;\n      break;\n    }\n  }\n\n  // JSON body with MongoDB operators\n  if (!mongoOpFound && reqContentType.includes('json')) {\n    const mongoJsonPatterns = [\n      { re: /\\{\"\\$ne\"\\s*:/, name: '{\"$ne\":' },\n      { re: /\\{\"\\$gt\"\\s*:/, name: '{\"$gt\":' },\n      { re: /\\{\"\\$regex\"\\s*:/, name: '{\"$regex\":' },\n      { re: /\\{\"\\$where\"\\s*:/, name: '{\"$where\":' },\n      { re: /\\{\"\\$exists\"\\s*:/, name: '{\"$exists\":' },\n      { re: /\\{\"\\$in\"\\s*:/, name: '{\"$in\":' },\n      { re: /\\{\"\\$nin\"\\s*:/, name: '{\"$nin\":' },\n      { re: /\\{\"\\$or\"\\s*:/, name: '{\"$or\":' },\n      { re: /\\{\"\\$and\"\\s*:/, name: '{\"$and\":' },\n    ];\n\n    for (const { re, name } of mongoJsonPatterns) {\n      if (re.test(reqBody)) {\n        findings.push({\n          title: `DETECT: MongoDB Operator in JSON Body (${name})`,\n          detail: `MongoDB operator in JSON request body: ${name}\\nStatus: ${code}\\nTest for NoSQL injection in JSON APIs\\nTest: {\"username\": {\"$ne\": null}, \"password\": {\"$ne\": null}}\\nTest $where for server-side JS execution`,\n          confidence: code >= 200 && code < 300 ? 'High' : 'Medium',\n          slug: 'MongoJsonOp',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 2: Other NoSQL patterns in request ---\n\n  // Elasticsearch DSL in request body\n  if (\n    path.includes('/_search') ||\n    path.includes('/_msearch') ||\n    path.includes('/_query')\n  ) {\n    const esPatterns = [\n      { re: /\"query_string\"\\s*:/, name: 'Elasticsearch query_string DSL' },\n      { re: /\"bool\"\\s*:/, name: 'Elasticsearch bool query DSL' },\n      { re: /\"must\"\\s*:/, name: 'Elasticsearch must clause' },\n      { re: /\"match_all\"\\s*:\\s*\\{\\}/, name: 'Elasticsearch match_all query' },\n      { re: /\"script\"\\s*:/, name: 'Elasticsearch script injection surface' },\n    ];\n\n    for (const { re, name } of esPatterns) {\n      if (re.test(reqBody) || re.test('?' + query)) {\n        findings.push({\n          title: `DETECT: Elasticsearch Query DSL (${name})`,\n          detail: `Elasticsearch query DSL detected on ${path}: ${name}\\nTest for DSL injection via \"query_string\" field (Lucene syntax injection)\\nTest script injection: {\"script\": {\"lang\": \"painless\", \"source\": \"...\"}}\\nTest for query filter bypass via bool/must/should manipulation`,\n          confidence: 'Medium',\n          slug: 'ElasticDSL',\n        });\n        break;\n      }\n    }\n  }\n\n  // CouchDB paths\n  if (/\\/_(?:all_docs|design|view)\\b/.test(path)) {\n    findings.push({\n      title: `DETECT: CouchDB Endpoint (${path})`,\n      detail: `CouchDB API endpoint detected: ${path}\\nTest for MapReduce injection in design document _view endpoints\\nTest _all_docs with include_docs=true for full document enumeration\\nTest for admin party (no auth): GET /_all_dbs`,\n      confidence: 'Medium',\n      slug: 'CouchDB',\n    });\n  }\n\n  // Meteor DDP / SockJS indicators\n  if (\n    path.includes('/sockjs') ||\n    path.includes('/ddp') ||\n    respBody.includes('\"msg\":\"connected\"') ||\n    respBody.includes('\"msg\":\"ready\"') && respBody.includes('\"subs\"')\n  ) {\n    findings.push({\n      title: 'DETECT: Meteor DDP / SockJS WebSocket Surface',\n      detail: 'Meteor DDP protocol or SockJS connection detected\\nMeteor uses MongoDB — test for NoSQL injection via DDP method calls\\nTest: DDP.call(\"login\", {username: {$gt: \"\"}, password: \"x\"})\\nInspect DDP subscriptions for IDOR and data oversharing',\n      confidence: 'Medium',\n      slug: 'MeteorDDP',\n    });\n  }\n\n  // --- Detection 3: NoSQL error messages in response ---\n  const noSqlErrors = [\n    // MongoDB\n    { re: /MongoError(?::|;|\\s)/i, name: 'MongoError' },\n    { re: /MongoServerError/i, name: 'MongoServerError' },\n    { re: /MongoParseError/i, name: 'MongoParseError' },\n    { re: /CastError(?::|;|\\s)/i, name: 'Mongoose CastError' },\n    { re: /BSONTypeError/i, name: 'BSONTypeError' },\n    { re: /BSONError(?::|;|\\s)/i, name: 'BSONError' },\n    { re: /E11000 duplicate key error/i, name: 'MongoDB E11000 duplicate key' },\n    { re: /Failed to parse(?:\\s|:)/i, name: 'MongoDB parse failure' },\n    { re: /unknown operator:\\s*\\$\\w+/i, name: 'MongoDB unknown operator' },\n    { re: /\\$where is not allowed/i, name: 'MongoDB $where blocked' },\n    { re: /MongoNetworkError/i, name: 'MongoNetworkError' },\n    { re: /MongooseError/i, name: 'MongooseError' },\n    // Elasticsearch\n    { re: /SearchParseException/i, name: 'Elasticsearch SearchParseException' },\n    { re: /QueryShardException/i, name: 'Elasticsearch QueryShardException' },\n    { re: /parsing_exception/i, name: 'Elasticsearch parsing_exception' },\n    { re: /query_shard_exception/i, name: 'Elasticsearch query_shard_exception' },\n    { re: /elasticsearch.*exception/i, name: 'Elasticsearch exception' },\n    // Neo4j\n    { re: /Neo\\.ClientError\\.Statement\\.SyntaxError/i, name: 'Neo4j SyntaxError' },\n    { re: /SyntaxException.*neo4j/i, name: 'Neo4j SyntaxException' },\n    { re: /org\\.neo4j\\./i, name: 'Neo4j exception' },\n    // CouchDB\n    { re: /\"error\"\\s*:\\s*\"bad_request\"/i, name: 'CouchDB bad_request error' },\n    { re: /\"error\"\\s*:\\s*\"illegal_docid\"/i, name: 'CouchDB illegal_docid error' },\n    { re: /\"error\"\\s*:\\s*\"not_found\"/i, name: 'CouchDB not_found error' },\n    { re: /\"error\"\\s*:\\s*\"conflict\"/i, name: 'CouchDB conflict error' },\n    // InfluxDB Flux\n    { re: /got unexpected token in string expression/i, name: 'InfluxDB Flux token error' },\n    { re: /error parsing query/i, name: 'InfluxDB query parse error' },\n    // Redis\n    { re: /WRONGTYPE Operation against a key holding the wrong kind of value/i, name: 'Redis WRONGTYPE error' },\n    { re: /ERR wrong number of arguments for/i, name: 'Redis argument error' },\n  ];\n\n  for (const { re, name } of noSqlErrors) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: NoSQL Error in Response (${name})`,\n        detail: `Response contains NoSQL database error: ${name}\\nThis confirms user input is reaching the NoSQL query layer\\nTest MongoDB injection: {\"$gt\": \"\"}, {\"$where\": \"sleep(5000)\"}\\nTest Elasticsearch injection via query_string Lucene syntax\\nTest Neo4j Cypher injection via string interpolation`,\n        confidence: 'High',\n        slug: 'NoSQLError',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 4: NoSQL technology fingerprint ---\n\n  // Express + potential MongoDB stack\n  const xPoweredBy = (respHeaders['x-powered-by']?.[0] ?? '').toLowerCase();\n  if (xPoweredBy.includes('express')) {\n    // Express alone is just a weak signal — strengthen with other indicators\n    const hasMongoSignal =\n      respBody.includes('_id') && respBody.includes('ObjectId') ||\n      respBody.includes('\"__v\"') || // Mongoose version key\n      /\\\"_id\\\"\\s*:\\s*\\{\"\\$oid\"/.test(respBody); // Extended JSON ObjectId\n\n    if (hasMongoSignal) {\n      findings.push({\n        title: 'DETECT: Express + MongoDB Stack Fingerprint',\n        detail: 'Response headers show Express framework with MongoDB Extended JSON patterns in body\\nStack indicates Node.js/Express + MongoDB/Mongoose\\nTest all input parameters for NoSQL injection\\nTest JSON body: {\"$gt\": \"\"} as field value\\nTest query params: param[$ne]=x&param[$gt]=',\n        confidence: 'Medium',\n        slug: 'ExpressMongo',\n      });\n    }\n  }\n\n  // MongoDB Extended JSON in response (ObjectId, Date, NumberLong)\n  if (\n    /\"\\$oid\"\\s*:\\s*\"[0-9a-f]{24}\"/.test(respBody) ||\n    /\"\\$numberLong\"\\s*:/.test(respBody) ||\n    /\"\\$date\"\\s*:\\s*\\{\"\\$numberLong\"/.test(respBody)\n  ) {\n    findings.push({\n      title: 'DETECT: MongoDB Extended JSON in Response',\n      detail: 'Response contains MongoDB Extended JSON types ($oid, $numberLong, $date)\\nConfirms MongoDB backend — test all user-controlled parameters for NoSQL injection\\nTest: field[$ne]=, field[$regex]=.*, field[$where]=this.password.match(/.*/)/',\n      confidence: 'Medium',\n      slug: 'MongoExtJSON',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-nosql-injection-surface:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/nosql-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "NoSQL Injection Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "798c13d4-7c84-449e-bb7b-53300c425106",
+  "kind": "passive",
+  "name": "NoSQL Injection Surface"
+}

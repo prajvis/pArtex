@@ -1,0 +1,185 @@
+{
+  "description": "Detects infrastructure patterns indicating request smuggling surface: TE+CL coexistence, HTTP/2 downgrade, mixed proxy fingerprints, and CDN-specific quirks",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Request Smuggling Indicators\n * ID: hunt-request-smuggling-indicators\n * Category: SSRF & Request Manipulation\n * Colour: #f97316\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/request-smuggling/\n * Community overlap: content-length-mismatch (complements — community checks CL vs actual body size; this checks for smuggling infrastructure indicators), multiple-server-headers (complements — community detects multiple Server values; this uses that as one of many multi-hop proxy signals)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  const findings = [];\n\n  // --- Detection 1: Both Transfer-Encoding and Content-Length in request ---\n  const reqTE = reqHeaders['transfer-encoding']?.[0];\n  const reqCL = reqHeaders['content-length']?.[0];\n  if (reqTE && reqCL) {\n    findings.push({\n      title: 'DETECT: TE+CL Coexistence in Request',\n      detail: `Request has both Transfer-Encoding: ${reqTE} and Content-Length: ${reqCL}\\nThis is the primary condition for CL.TE or TE.CL request smuggling — front-end and back-end may disagree on body boundaries`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 2: Multi-hop proxy indicators in response ---\n  const serverHeader = (respHeaders['server']?.[0] ?? '').toLowerCase();\n  const xPoweredBy = (respHeaders['x-powered-by']?.[0] ?? '').toLowerCase();\n  const via = respHeaders['via']?.[0] ?? '';\n\n  const proxyIndicators = [];\n\n  // Different server technologies suggest reverse proxy + backend\n  if (serverHeader && xPoweredBy) {\n    const serverTech = serverHeader.includes('nginx') ? 'nginx' :\n      serverHeader.includes('apache') ? 'apache' :\n      serverHeader.includes('cloudflare') ? 'cloudflare' :\n      serverHeader.includes('openresty') ? 'openresty' : '';\n    const backendTech = xPoweredBy.includes('express') ? 'express' :\n      xPoweredBy.includes('asp.net') ? 'asp.net' :\n      xPoweredBy.includes('php') ? 'php' :\n      xPoweredBy.includes('django') ? 'django' :\n      xPoweredBy.includes('flask') ? 'flask' : '';\n    if (serverTech && backendTech) {\n      proxyIndicators.push(`Server: ${serverTech} + X-Powered-By: ${backendTech}`);\n    }\n  }\n\n  // Via header indicates proxy chain\n  if (via) {\n    const viaEntries = via.split(',').map(v => v.trim());\n    if (viaEntries.length >= 1) {\n      proxyIndicators.push(`Via: ${via.substring(0, 200)}`);\n    }\n  }\n\n  // CDN + different origin server\n  const hasCDN = !!(respHeaders['cf-ray'] || respHeaders['x-amz-cf-id'] ||\n    respHeaders['x-served-by']?.[0]?.includes('cache-') ||\n    serverHeader.includes('akamaighost'));\n  const cdnName = respHeaders['cf-ray'] ? 'Cloudflare' :\n    respHeaders['x-amz-cf-id'] ? 'CloudFront' :\n    respHeaders['x-served-by']?.[0]?.includes('cache-') ? 'Fastly' :\n    serverHeader.includes('akamaighost') ? 'Akamai' : '';\n\n  if (hasCDN && xPoweredBy) {\n    proxyIndicators.push(`CDN: ${cdnName} + Backend: ${xPoweredBy}`);\n  }\n\n  // X-Forwarded-For in response (unusual — suggests proxy misconfiguration)\n  if (respHeaders['x-forwarded-for']) {\n    proxyIndicators.push(`X-Forwarded-For leaked in response: ${respHeaders['x-forwarded-for'][0].substring(0, 100)}`);\n  }\n\n  if (proxyIndicators.length >= 2) {\n    findings.push({\n      title: 'DETECT: Multi-Hop Proxy Infrastructure',\n      detail: `Indicators: ${proxyIndicators.join(' | ')}\\nMultiple proxy/server layers increase request smuggling surface — each layer may parse HTTP differently`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 3: H2C upgrade header in request ---\n  const connectionHeader = (reqHeaders['connection']?.[0] ?? '').toLowerCase();\n  const upgradeHeader = (reqHeaders['upgrade']?.[0] ?? '').toLowerCase();\n  if (upgradeHeader.includes('h2c') || connectionHeader.includes('upgrade') && upgradeHeader) {\n    findings.push({\n      title: 'DETECT: H2C Upgrade Request',\n      detail: `Connection: ${connectionHeader}\\nUpgrade: ${upgradeHeader}\\nH2C upgrade can be exploited for request smuggling if the front-end proxy forwards the upgrade to the backend`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 4: Connection header with hop-by-hop manipulation ---\n  if (connectionHeader && connectionHeader !== 'keep-alive' && connectionHeader !== 'close') {\n    const hopByHopValues = connectionHeader.split(',').map(v => v.trim().toLowerCase());\n    const suspicious = hopByHopValues.filter(v =>\n      v !== 'keep-alive' && v !== 'close' && v !== 'upgrade' && v !== 'te' && v.length > 0\n    );\n    if (suspicious.length > 0) {\n      findings.push({\n        title: 'DETECT: Suspicious Connection Header Values',\n        detail: `Connection: ${connectionHeader}\\nSuspicious hop-by-hop values: ${suspicious.join(', ')}\\nCustom Connection header values can cause proxy header stripping — a vector for request smuggling and header injection`,\n        confidence: 'Low',\n      });\n    }\n  }\n\n  // --- Detection 5: HTTP/2 downgrade indicators ---\n  const altSvc = respHeaders['alt-svc']?.[0] ?? '';\n  if (altSvc && (altSvc.includes('h2=') || altSvc.includes('h3='))) {\n    if (proxyIndicators.length >= 1) {\n      findings.push({\n        title: 'DETECT: HTTP/2 Downgrade Surface',\n        detail: `Alt-Svc: ${altSvc.substring(0, 200)}\\nProxy indicators: ${proxyIndicators.join(', ')}\\nHTTP/2 to HTTP/1.1 downgrade at proxy boundary creates H2.CL and H2.TE smuggling vectors`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-req-smuggling:${host}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Use HTTP request smuggling detection tools (smuggler.py, HTTP/2 smuggling PoCs) to confirm\\nSkill: ~/.claude/skills/request-smuggling/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Request Smuggling Indicators",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(via:|server:|x-powered-by:|x-forwarded)\" OR req.raw.regex:\"(?i)transfer-encoding:\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "5c7bc24f-6abd-4c04-8b24-7094e3a0fcb2",
+  "kind": "passive",
+  "name": "Request Smuggling Indicators"
+}

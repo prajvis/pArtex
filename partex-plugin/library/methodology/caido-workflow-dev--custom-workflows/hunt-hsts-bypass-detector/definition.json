@@ -1,0 +1,185 @@
+{
+  "description": "Detects missing or weak HSTS headers on HTTPS responses including short max-age, missing includeSubDomains, and absent Strict-Transport-Security",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: HSTS Bypass Detector\n * ID: hunt-hsts-bypass-detector\n * Category: Headers & Security Configuration\n * Colour: #6b7280\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/reverse-proxy-misconfiguration/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const tls = request.getTls();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only check HTTPS HTML responses on the root path\n  // HSTS is a per-host config — checking only root reduces noise while still catching it\n  if (!tls) return;\n  if (code < 200 || code >= 400) return;\n  if (!contentType.includes('text/html')) return;\n  if (path !== '/' && path !== '') return;\n\n  const stsHeader = respHeaders['strict-transport-security']?.[0] ?? '';\n  const findings = [];\n\n  if (!stsHeader) {\n    // No HSTS header at all\n    findings.push({\n      title: 'DETECT: Missing HSTS Header',\n      detail: `HTTPS response has no Strict-Transport-Security header\\nVulnerable to SSL stripping attacks on first visit (before browser caches HSTS)\\nStatus: ${code}`,\n      confidence: 'Medium',\n    });\n  } else {\n    const stsLower = stsHeader.toLowerCase();\n\n    // Extract max-age value\n    const maxAgeMatch = stsLower.match(/max-age\\s*=\\s*(\\d+)/);\n    const maxAge = maxAgeMatch ? parseInt(maxAgeMatch[1], 10) : 0;\n    const oneYear = 31536000;\n\n    const issues = [];\n\n    if (maxAge === 0) {\n      issues.push('max-age=0 effectively disables HSTS');\n    } else if (maxAge < oneYear) {\n      issues.push(`max-age=${maxAge} is less than 1 year (${oneYear}) — HSTS preload requires at least 1 year`);\n    }\n\n    if (!stsLower.includes('includesubdomains')) {\n      issues.push('Missing includeSubDomains — subdomains are not protected by HSTS');\n    }\n\n    if (issues.length > 0) {\n      findings.push({\n        title: 'DETECT: Weak HSTS Configuration',\n        detail: `Strict-Transport-Security: ${stsHeader}\\nIssues:\\n${issues.map(i => '- ' + i).join('\\n')}`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // Create findings — dedup per host since HSTS is a per-host configuration\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-hsts-bypass:${host}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Verify with curl over HTTP to confirm SSL stripping is possible. Check if domain is on HSTS preload list.\\nSkill: ~/.claude/skills/reverse-proxy-misconfiguration/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "HSTS Bypass Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\" AND req.path.eq:\"/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "281a6d6d-3741-463b-88ab-abf3cf341ce2",
+  "kind": "passive",
+  "name": "HSTS Bypass Detector"
+}

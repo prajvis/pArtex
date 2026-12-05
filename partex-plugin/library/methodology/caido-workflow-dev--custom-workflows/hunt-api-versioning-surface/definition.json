@@ -1,0 +1,185 @@
+{
+  "description": "Detects old or deprecated API versions still accessible that may have weaker security controls",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: API Versioning Surface\n * ID: hunt-api-versioning-surface\n * Category: Information Disclosure\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/api-key-leaks/\n * Community overlap: none\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const binaryTypes = ['image/', 'font/', 'audio/', 'video/', 'application/octet-stream', 'application/zip', 'application/pdf'];\n  if (binaryTypes.some(t => contentType.includes(t))) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  const findings = [];\n\n  // Detection 1: Extract version from URL path\n  const versionMatch = path.match(/\\/(v(\\d+))(\\/|$)/i);\n  if (versionMatch) {\n    const versionSegment = versionMatch[1];\n    const versionNum = parseInt(versionMatch[2], 10);\n    const versionedBasePath = path.replace(/\\/v\\d+(\\/.*)?$/i, '');\n\n    // Flag old API versions (v1, v2 are commonly outdated)\n    if (versionNum <= 2 && code >= 200 && code < 400) {\n      findings.push({\n        title: `DETECT: Old API Version Active (${versionSegment})`,\n        detail: `API version ${versionSegment} is responding with ${code}.\\nOlder API versions often have weaker security controls, missing rate limits, or deprecated authentication.\\nPath: ${path}`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // Detection 2: API version headers\n  const apiVersionHeader = respHeaders['x-api-version']?.[0] ?? respHeaders['api-version']?.[0] ?? '';\n  if (apiVersionHeader) {\n    findings.push({\n      title: 'DETECT: API Version Header Disclosed',\n      detail: `API version disclosed via response header: ${apiVersionHeader}\\nThis reveals the exact API version in use, useful for targeted attacks against known version-specific vulnerabilities.`,\n      confidence: 'Low',\n    });\n  }\n\n  // Detection 3: Deprecated API indicators\n  const deprecatedPatterns = [\n    { pattern: /\"deprecated\"\\s*:\\s*true/i, label: '\"deprecated\": true in response body' },\n    { pattern: /\"sunset\"\\s*:/i, label: '\"sunset\" field in response body' },\n  ];\n  const deprecatedHeader = respHeaders['x-api-deprecated']?.[0] ?? respHeaders['sunset']?.[0] ?? '';\n\n  for (const dp of deprecatedPatterns) {\n    if (dp.pattern.test(respBody)) {\n      findings.push({\n        title: 'DETECT: Deprecated API Endpoint',\n        detail: `Deprecated API indicator found: ${dp.label}\\nDeprecated endpoints may lack security patches and monitoring.`,\n        confidence: 'Medium',\n      });\n      break;\n    }\n  }\n\n  if (deprecatedHeader) {\n    findings.push({\n      title: 'DETECT: Deprecated API Header',\n      detail: `Deprecation header present: ${deprecatedHeader}\\nThe API signals this endpoint is deprecated — it may receive less security attention.`,\n      confidence: 'Medium',\n    });\n  }\n\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-api-versioning:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Enumerate other API versions (v1, v2, v3...) and compare security controls, authentication requirements, and available endpoints\\nSkill: ~/.claude/skills/api-key-leaks/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "API Versioning Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/api/v\\\\d\" OR req.path.regex:\"(?i)/v\\\\d+/\" OR resp.raw.cont:\"application/json\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "b8d4f2e5-0c3a-4b9f-87e2-4d6e8f0b1c3a",
+  "kind": "passive",
+  "name": "API Versioning Surface"
+}

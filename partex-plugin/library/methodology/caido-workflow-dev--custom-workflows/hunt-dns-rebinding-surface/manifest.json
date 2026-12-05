@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects DNS rebinding attack surface including cloud IMDS metadata leaks, TOCTOU timing signals on URL-accepting params, URL parameter surfaces, and accessible localhost daemon ports",
+  "id": "hunt-dns-rebinding-surface",
+  "name": "DNS Rebinding Surface",
+  "version": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects GraphQL attack surface beyond introspection: batch queries, deep nesting, mutations, subscriptions, deprecated fields, field suggestions, and debug interfaces",
+  "id": "hunt-graphql-attack-surface",
+  "name": "GraphQL Attack Surface",
+  "version": "1.0.0"
+}

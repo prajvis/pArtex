@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects postMessage event handlers in JavaScript and HTML responses that lack origin validation, flagging cross-origin message injection risk",
+  "id": "hunt-postmessage-handler",
+  "name": "postMessage Handler Scanner",
+  "version": "1.0.0"
+}

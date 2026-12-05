@@ -1,0 +1,185 @@
+{
+  "description": "Detects GraphQL attack surface beyond introspection: batch queries, deep nesting, mutations, subscriptions, deprecated fields, field suggestions, and debug interfaces",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: GraphQL Attack Surface\n * ID: hunt-graphql-attack-surface\n * Category: Cloud & Infrastructure\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/graphql-injection/\n * Community overlap: introspection-query (complements — this covers attack surface beyond introspection)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const code = response.getCode();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Only analyze JSON responses or GraphQL-related paths\n  const isGraphQLPath = /\\/(graphql|gql|api\\/graphql|query)\\b/i.test(path);\n  const isJSON = contentType.includes('json');\n  const isHTML = contentType.includes('html');\n\n  if (!isGraphQLPath && !isJSON && !isHTML) return;\n\n  const findings = [];\n\n  // --- Detection 1: GraphQL endpoint identification via response structure ---\n  if (isJSON && (respBody.includes('\"data\"') || respBody.includes('\"errors\"'))) {\n    // Check for __typename (confirms GraphQL)\n    if (respBody.includes('__typename')) {\n      findings.push({\n        title: 'DETECT: GraphQL Endpoint Confirmed',\n        detail: `Response contains __typename field — confirmed GraphQL API\\nEndpoint: ${method} ${path}\\nTest for: introspection, batch queries, query depth attacks, IDOR via node IDs`,\n        confidence: 'High',\n      });\n    }\n\n    // Field suggestion errors (leaks schema info without introspection)\n    const suggestionMatch = respBody.match(/Did you mean\\s*\\\\?[\"']?(\\w+)\\\\?[\"']?/i)\n      || respBody.match(/Cannot query field\\s*\\\\?[\"'](\\w+)\\\\?[\"']\\s*on type\\s*\\\\?[\"'](\\w+)\\\\?[\"']/i);\n    if (suggestionMatch) {\n      findings.push({\n        title: 'DETECT: GraphQL Field Suggestion Leak',\n        detail: `Error reveals schema: ${suggestionMatch[0].substring(0, 200)}\\nField suggestions allow schema reconstruction without introspection\\nUse tools like clairvoyance for automated schema extraction`,\n        confidence: 'High',\n      });\n    }\n\n    // Deprecated field usage warnings\n    if (respBody.includes('@deprecated') || respBody.includes('\"isDeprecated\":true') || respBody.includes('\"deprecationReason\"')) {\n      findings.push({\n        title: 'DETECT: GraphQL Deprecated Fields Exposed',\n        detail: `Response references deprecated fields — these often lack security controls\\nDeprecated fields may bypass authorization checks applied only to newer field versions`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 2: Batch query support (array POST body) ---\n  if (method === 'POST' && isGraphQLPath) {\n    const trimmedReq = reqBody.trim();\n    if (trimmedReq.startsWith('[') && trimmedReq.includes('\"query\"')) {\n      findings.push({\n        title: 'DETECT: GraphQL Batch Query Support',\n        detail: `Batch query array detected in POST body\\nBatch queries enable: brute-force bypassing rate limits and authorization testing with multiple operations per request\\nTest: send array of mutations with different user contexts to test per-query authorization`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection 3: GraphiQL / Playground / Debug interfaces ---\n  if (isHTML) {\n    const debugPatterns = [\n      [/<title>GraphiQL<\\/title>/i, 'GraphiQL IDE'],\n      [/graphql[\\s-]*playground/i, 'GraphQL Playground'],\n      [/id\\s*=\\s*[\"']graphiql[\"']/i, 'GraphiQL IDE'],\n      [/altair[\\s-]*graphql/i, 'Altair GraphQL Client'],\n      [/graphql[\\s-]*voyager/i, 'GraphQL Voyager (schema visualization)'],\n      [/graphql-explorer/i, 'GraphQL Explorer'],\n    ];\n    for (const [pattern, name] of debugPatterns) {\n      if (pattern.test(respBody)) {\n        findings.push({\n          title: `DETECT: GraphQL Debug Interface (${name})`,\n          detail: `${name} accessible at ${path}\\nDebug interfaces allow interactive schema exploration and query execution\\nShould not be exposed in production`,\n          confidence: 'High',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 4: Subscription endpoint (WebSocket GraphQL) ---\n  if (isGraphQLPath && (respBody.includes('\"subscriptionType\"') || respBody.includes('\"Subscription\"'))) {\n    findings.push({\n      title: 'DETECT: GraphQL Subscription Support',\n      detail: `GraphQL subscriptions detected — WebSocket-based real-time queries\\nTest for: unauthorized subscription to sensitive data streams, data leakage via real-time event monitoring`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 5: Query complexity/depth errors (indicates limits exist but are testable) ---\n  if (respBody.includes('query depth') || respBody.includes('complexity limit') || respBody.includes('too complex') || respBody.includes('max depth')) {\n    findings.push({\n      title: 'DETECT: GraphQL Query Depth/Complexity Limits',\n      detail: `Server enforces query limits: \"${respBody.match(/(query depth|complexity limit|too complex|max depth)[^\"]{0,100}/i)?.[0] ?? 'limit detected'}\"\\nLimits exist but may be bypassable with fragment spreading, aliases, or batch queries`,\n      confidence: 'Low',\n    });\n  }\n\n  // --- Detection 5b: GraphQL query cost in extensions ---\n  const costMatch = respBody.match(/\"requestedQueryCost\"\\s*:\\s*(\\d+)/);\n  if (costMatch) {\n    const cost = parseInt(costMatch[1], 10);\n    if (cost > 1000) {\n      findings.push({\n        title: 'DETECT: GraphQL High Query Cost Accepted',\n        detail: `Query cost ${cost} accepted by server\\nHigh-cost queries may extract large datasets in a single request\\nTest with deeply nested queries to extract related data across authorization boundaries`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-graphql-attack:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Run introspection query to enumerate schema. Test for authorization bypass on sensitive fields/mutations. Test batch query alias abuse for data extraction.\\nSkill: ~/.claude/skills/graphql-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "GraphQL Attack Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(graphql|gql|api/graphql|query)\" OR resp.raw.cont:\"application/json\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "db0a9d59-bff9-469f-9e05-70ed2f0ce4fc",
+  "kind": "passive",
+  "name": "GraphQL Attack Surface"
+}

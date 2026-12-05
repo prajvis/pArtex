@@ -1,0 +1,185 @@
+{
+  "description": "Maps Google API authentication primitives in traffic: X-Goog-Api-Key, SAPISIDHASH, ya29 bearer tokens, X-Goog-Spatula attestation, internal hosts (clients6, sandbox, -pa), and WWW-Authenticate scope leaks",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 370
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 245
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Google API Attack Surface Mapper\n * ID: hunt-google-api-attack-surface\n * Category: Cloud & Infrastructure\n * Colour: #3b82f6\n * Dedup: per-host-path-slug (multi-finding)\n * Skill refs: skills/google-api-authentication/, skills/google-discovery-documents/\n * Community overlap: hunt-api-key-detector (complements — that workflow surfaces leaked API keys generally; this maps the auth-primitive landscape per Google host)\n *\n * Inventories Google API authentication primitives observed in traffic:\n *   - X-Goog-Api-Key headers and ?key=AIza... query params\n *   - SAPISIDHASH / SAPISID1PHASH / SAPISID3PHASH Authorization headers\n *   - ya29.* OAuth bearer tokens\n *   - X-Goog-Spatula Android attestation headers\n *   - Internal Google hosts (clients6.google.com, sandbox.googleapis.com, *-pa.googleapis.com)\n *   - WWW-Authenticate scope leakage in 401/403 responses\n *\n * Each primitive observed becomes a separate finding so the agent can map\n * the auth chain per host before probing the discovery document.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n\n  // Only fire on Google-owned hosts to keep noise low\n  const isGoogleHost = /\\.(googleapis|google|youtube|gmail|android|chromium|withgoogle|googleusercontent|clients6\\.google)\\.com$/i.test(host)\n    || /\\.googleadservices\\.com$/i.test(host)\n    || /\\.doubleclick\\.net$/i.test(host);\n  if (!isGoogleHost) return;\n\n  const findings = [];\n\n  // --- 1. X-Goog-Api-Key header ---\n  const apiKeyHeader = (reqHeaders['x-goog-api-key']?.[0] ?? '').trim();\n  if (apiKeyHeader && /^AIza[0-9A-Za-z_-]{35}/.test(apiKeyHeader)) {\n    const masked = apiKeyHeader.substring(0, 14) + '...' + apiKeyHeader.substring(apiKeyHeader.length - 4);\n    findings.push({\n      title: 'DETECT: Google API Key in X-Goog-Api-Key Header',\n      slug: 'apikey-header',\n      detail: `Key in use: ${masked}\\nProject is bound to this AIza* key. Fetch the discovery document: GET https://${host}/$discovery/rest with this key to enumerate the full method surface.\\nNext: pivot to https://${host.replace('.googleapis.com', '.clients6.google.com')} and https://${host.replace('.googleapis.com', '.sandbox.googleapis.com')} with the same key — sibling hosts often expose more methods.`,\n      confidence: 'High',\n    });\n  }\n\n  // --- 2. ?key=AIza... query param ---\n  const queryKeyMatch = query.match(/[?&]key=(AIza[0-9A-Za-z_-]{35})/);\n  if (queryKeyMatch) {\n    const keyVal = queryKeyMatch[1];\n    const masked = keyVal.substring(0, 14) + '...' + keyVal.substring(keyVal.length - 4);\n    findings.push({\n      title: 'DETECT: Google API Key in Query String',\n      slug: 'apikey-query',\n      detail: `Key in use: ${masked}\\nPassed as ?key=AIza... query param. Same project binding as the X-Goog-Api-Key header form.`,\n      confidence: 'High',\n    });\n  }\n\n  // --- 3. SAPISIDHASH (and 1P / 3P / OriginalAccount variants) ---\n  const authHeader = reqHeaders['authorization']?.[0] ?? '';\n  if (/SAPISID(?:1P|3P)?HASH\\s/i.test(authHeader)) {\n    const variants = [];\n    if (/SAPISIDHASH\\s/i.test(authHeader)) variants.push('SAPISIDHASH');\n    if (/SAPISID1PHASH\\s/i.test(authHeader)) variants.push('SAPISID1PHASH');\n    if (/SAPISID3PHASH\\s/i.test(authHeader)) variants.push('SAPISID3PHASH');\n    const hasOriginalAccount = /OriginalAccountId=/i.test(authHeader);\n\n    findings.push({\n      title: 'DETECT: Google SAPISIDHASH Web Auth',\n      slug: 'sapisidhash-auth',\n      detail: `Authorization: SAPISIDHASH variants observed: ${variants.join(', ')}${hasOriginalAccount ? ' (OriginalAccountId tagged — multi-account context)' : ''}\\nThis is first-party Google web auth — the request can be replayed verbatim with the user's cookies + this header.\\nThe Authorization header is derived as: sha1(timestamp + \" \" + SAPISID_cookie + \" \" + origin)\\nNext: combine with X-Goog-Api-Key + cookies to reach methods the JS does not call. See skills/google-api-authentication/references/web-auth-sapisidhash.md`,\n      confidence: 'High',\n    });\n  }\n\n  // --- 4. ya29.* Bearer Token ---\n  if (/Bearer\\s+ya29\\./i.test(authHeader)) {\n    findings.push({\n      title: 'DETECT: Google ya29 Bearer Token in Use',\n      slug: 'bearer-ya29',\n      detail: `Authorization: Bearer ya29.* — short-lived OAuth access token (typically Android-fronted or third-party OAuth).\\nValidate scopes via: GET https://oauth2.googleapis.com/tokeninfo?access_token=<token>\\nIf the request returns 403, parse the Www-Authenticate response header for the required scope list and re-mint with broader scopes.\\nSee skills/google-api-authentication/references/android-bearer-token-generation.md`,\n      confidence: 'High',\n    });\n  }\n\n  // Also catch refresh tokens (1//*) — rare but high-signal\n  if (/Bearer\\s+1\\/\\//i.test(authHeader)) {\n    findings.push({\n      title: 'DETECT: Google Refresh Token Leaked in Authorization Header',\n      slug: 'bearer-refresh',\n      detail: `Authorization: Bearer 1//* — this is a REFRESH token, not a short-lived access token.\\nRefresh tokens should never appear in client-bound Authorization headers; presence indicates a misconfiguration that may be reportable on its own.`,\n      confidence: 'High',\n    });\n  }\n\n  // --- 5. X-Goog-Spatula Android attestation ---\n  const spatula = (reqHeaders['x-goog-spatula']?.[0] ?? '').trim();\n  if (spatula.length > 20) {\n    const preview = spatula.substring(0, 24) + '...(' + spatula.length + ' bytes total)';\n    findings.push({\n      title: 'DETECT: Google X-Goog-Spatula Android Attestation',\n      slug: 'spatula-header',\n      detail: `X-Goog-Spatula present: ${preview}\\nThis is base64-encoded protobuf attestation: { package_name, sha1(signing_cert), droidguard_token }.\\nThe DroidGuard field is widely UNENFORCED server-side — package name and SHA1 are forgeable to impersonate other Google Android apps.\\nDecode with: scripts/spatula-decode.py \"<value>\" (in skills/google-api-authentication/scripts/).\\nNext: try forging with the package and SHA1 of more privileged Google apps (com.google.android.gms, com.google.android.youtube). See skills/google-api-authentication/references/x-goog-spatula-impersonation.md`,\n      confidence: 'High',\n    });\n  }\n\n  // --- 6. Internal Google host classification ---\n  if (/\\.clients6\\.google\\.com$/i.test(host)) {\n    findings.push({\n      title: 'DETECT: Google clients6.google.com Internal Host',\n      slug: 'host-clients6',\n      detail: `${host} is a first-party Google internal API frontend.\\nDiscovery documents on these hosts often expose far more methods than the public *.googleapis.com counterpart (the realtimesupport example: 93 methods vs 14 used by JS).\\nFetch: GET https://${host}/$discovery/rest with X-Goog-Api-Key.\\nReplay any captured request with cookies + SAPISIDHASH for full reach.\\nSee skills/google-discovery-documents/`,\n      confidence: 'High',\n    });\n  } else if (/\\.sandbox\\.googleapis\\.com$/i.test(host)) {\n    findings.push({\n      title: 'DETECT: Google sandbox.googleapis.com Staging Host',\n      slug: 'host-sandbox',\n      detail: `${host} is a staging / pre-production Google API host.\\nSandbox hosts often have broader visibility labels enabled and looser validation than production.\\nFetch the discovery document and diff against the production *.googleapis.com sibling.\\nSee skills/google-discovery-documents/references/private-vs-public-discovery-documents.md`,\n      confidence: 'High',\n    });\n  } else if (/-pa\\.googleapis\\.com$/i.test(host) || /-android\\.googleapis\\.com$/i.test(host)) {\n    findings.push({\n      title: 'DETECT: Google -pa / -android Internal Host',\n      slug: 'host-pa-android',\n      detail: `${host} is an internal Google API host (Policy/Admin or Android-only variant).\\nThese hosts are typically Android-fronted; check for X-Goog-Spatula attestation in calls.\\nDiscovery may require Spatula attestation; forge with publicly-known package + signature SHA1 if denied without it.\\nSee skills/google-api-authentication/references/x-goog-spatula-impersonation.md`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- 7. WWW-Authenticate scope leakage in 401/403 responses ---\n  const wwwAuth = respHeaders['www-authenticate']?.[0] ?? '';\n  if (/insufficient_scope/i.test(wwwAuth) || /realm=\"https:\\/\\/accounts\\.google\\.com\\/\"/i.test(wwwAuth)) {\n    const scopeMatch = wwwAuth.match(/scope=\"([^\"]+)\"/i);\n    findings.push({\n      title: 'DETECT: Google WWW-Authenticate Scope Leak',\n      slug: 'wwwauth-scope-leak',\n      detail: `Response leaks required OAuth scopes: ${scopeMatch ? scopeMatch[1] : '(scope= field not parsed; full header: ' + wwwAuth.substring(0, 200) + ')'}\\nMint a new ya29 bearer with these scopes via android.googleapis.com/auth (refresh-token + service=oauth2:<scopes>) and replay.\\nSee skills/google-api-authentication/references/android-bearer-token-generation.md`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Create findings with dedup ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-google-api-attack-surface:${host}:${path}:${f.slug}`;\n    const exists = await sdk.findings.exists({ dedupeKey });\n    if (exists) continue;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: [\n        `Host: ${host}`,\n        `Path: ${path}`,\n        `Method: ${method}`,\n        `Confidence: ${f.confidence}`,\n        f.detail,\n        `Skill: ~/.claude/skills/google-api-authentication/`,\n      ].join('\\n'),\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Google API Attack Surface Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "display": {
+          "x": 0,
+          "y": 165
+        },
+        "id": 5,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.header.cont:\"X-Goog-Api-Key\" OR req.header.cont:\"SAPISIDHASH\" OR req.header.cont:\"Bearer ya29.\" OR req.header.cont:\"Bearer 1//\" OR req.header.cont:\"X-Goog-Spatula\" OR req.host.cont:\".clients6.google.com\" OR req.host.cont:\".sandbox.googleapis.com\" OR req.host.cont:\"-pa.googleapis.com\" OR req.host.cont:\"-android.googleapis.com\" OR req.query.cont:\"key=AIza\" OR resp.header.cont:\"insufficient_scope\"",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Matches HTTPQL",
+        "version": "0.1.0"
+      }
+    ]
+  },
+  "id": "1d6cf671-851e-4825-9c5d-6b1a02cc3660",
+  "kind": "passive",
+  "name": "Google API Attack Surface Mapper"
+}

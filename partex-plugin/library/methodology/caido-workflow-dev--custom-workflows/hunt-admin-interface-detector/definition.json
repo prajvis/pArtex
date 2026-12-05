@@ -1,0 +1,185 @@
+{
+  "description": "Detects admin and management interface paths, response titles, privilege fields, and known platform admin endpoints",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Admin Interface Detector\n * ID: hunt-admin-interface-detector\n * Category: Access Control\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/broken-access-control/\n * Community overlap: gap-sus-params (complements — this focuses on admin paths and privilege fields rather than generic suspicious parameters)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const query = request.getQuery();\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  const binaryTypes = ['image/', 'font/', 'audio/', 'video/', 'application/octet-stream', 'application/zip', 'application/pdf'];\n  if (binaryTypes.some(t => contentType.includes(t))) return;\n\n  const respBody = response.getBody()?.toText() ?? '';\n  const findings = [];\n  const pathLower = path.toLowerCase();\n\n  // --- Detection 1: Admin path segments ---\n  const adminPaths = [\n    '/admin', '/administrator', '/management', '/manager', '/console',\n    '/dashboard', '/control', '/panel', '/backstage', '/staff',\n    '/backoffice', '/sysadmin', '/wp-admin', '/wp-login',\n    '/phpmyadmin', '/adminer', '/cpanel'\n  ];\n\n  const adminPathRegex = new RegExp(\n    `(^|/)(?:${adminPaths.map(p => p.slice(1).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')).join('|')})(/|$|\\\\?)`,\n    'i'\n  );\n\n  if (adminPathRegex.test(path)) {\n    if (code >= 200 && code < 400) {\n      findings.push({\n        title: `DETECT: Admin Interface Path (${code})`,\n        detail: `Admin path accessible: ${path}\\nResponse code: ${code}\\nAccessible admin interfaces may allow unauthorized configuration changes, user management, or data access`,\n        confidence: 'High',\n      });\n    } else if (code === 405) {\n      findings.push({\n        title: 'DETECT: Admin Endpoint Exists (405)',\n        detail: `Admin path returned 405 Method Not Allowed: ${path}\\nThe endpoint exists but rejects this HTTP method — try alternative methods (GET, POST, PUT, OPTIONS)`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 2: Spring Boot Actuator ---\n  const actuatorRegex = /^\\/actuator(\\/|$)/i;\n  if (actuatorRegex.test(path) && code >= 200 && code < 300) {\n    findings.push({\n      title: 'DETECT: Spring Boot Actuator Accessible',\n      detail: `Actuator endpoint: ${path}\\nHigh-value sub-endpoints: /actuator/env (credentials), /actuator/heapdump (memory dump), /actuator/configprops (config with passwords), /actuator/mappings (all routes)\\nEnumerate all actuator endpoints for sensitive data`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 3: ServiceNow admin interface ---\n  if (pathLower.includes('xmlhttp.do') && query && query.includes('sysparm_processor')) {\n    findings.push({\n      title: 'DETECT: ServiceNow Processor Endpoint',\n      detail: `ServiceNow xmlhttp.do with sysparm_processor detected\\nPath: ${path}\\nQuery: ${query.substring(0, 300)}\\nProcessor endpoints may allow direct record manipulation, ACL bypass, or server-side script execution`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Detection 4: Joomla CVE-2023-23752 (unauthenticated config disclosure) ---\n  if (/\\/api\\/index\\.php\\/v1\\/config\\/application/i.test(path) && code === 200) {\n    findings.push({\n      title: 'DETECT: Joomla Config Disclosure (CVE-2023-23752)',\n      detail: `Joomla configuration endpoint returned 200: ${path}\\nCVE-2023-23752 allows unauthenticated access to site configuration including database credentials\\nCheck response body for dbtype, host, user, password, db fields`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 5: HTML title with admin keywords ---\n  if (contentType.includes('text/html') && respBody.length > 0) {\n    const titleMatch = respBody.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);\n    if (titleMatch) {\n      const title = titleMatch[1].trim().toLowerCase();\n      const adminKeywords = ['admin', 'dashboard', 'control panel', 'management', 'administrator', 'back office', 'backoffice', 'cms', 'staff portal'];\n      const matched = adminKeywords.find(kw => title.includes(kw));\n      if (matched) {\n        findings.push({\n          title: `DETECT: Admin Interface Title (\"${titleMatch[1].trim().substring(0, 60)}\")`,\n          detail: `HTML <title> contains admin keyword \"${matched}\"\\nFull title: ${titleMatch[1].trim().substring(0, 200)}\\nThis page is likely an administrative interface — check for authentication bypass or weak credentials`,\n          confidence: 'Medium',\n        });\n      }\n    }\n  }\n\n  // --- Detection 6: Privilege fields in JSON responses ---\n  if (contentType.includes('json') && respBody.length > 0) {\n    const privilegeFields = [\n      'isAdmin', 'is_admin', 'is_superuser', 'is_staff',\n      'userLevel', 'permissions', 'access_level'\n    ];\n\n    const foundFields = [];\n    for (const field of privilegeFields) {\n      // Match as JSON key: \"field\":\n      const regex = new RegExp(`\"${field}\"\\\\s*:`, 'i');\n      if (regex.test(respBody)) {\n        foundFields.push(field);\n      }\n    }\n\n    if (foundFields.length > 0) {\n      findings.push({\n        title: `DETECT: Privilege Fields in Response (${foundFields.length} field${foundFields.length > 1 ? 's' : ''})`,\n        detail: `Privilege-related fields found in JSON response: ${foundFields.join(', ')}\\nThese fields indicate role/permission data is exposed to the client\\nTest: modify these values in requests to check for privilege escalation via mass assignment or parameter tampering`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-admin-interface:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Attempt to access the interface unauthenticated or with low-privilege credentials. Test for default credentials. Check for authentication bypass.\\nSkill: ~/.claude/skills/broken-access-control/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Admin Interface Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\" AND resp.raw.ncont:\"content-type: application/octet-stream\" AND resp.raw.ncont:\"content-type: application/zip\" AND resp.raw.ncont:\"content-type: application/pdf\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "8599632b-965c-425b-bbc7-e0f65763a34c",
+  "kind": "passive",
+  "name": "Admin Interface Detector"
+}

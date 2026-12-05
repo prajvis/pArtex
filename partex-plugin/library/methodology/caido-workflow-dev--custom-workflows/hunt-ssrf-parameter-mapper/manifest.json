@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects URL-accepting parameters in query strings and POST bodies that may be exploitable for SSRF",
+  "id": "hunt-ssrf-parameter-mapper",
+  "name": "SSRF Parameter Mapper",
+  "version": "1.0.0"
+}

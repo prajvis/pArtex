@@ -1,0 +1,185 @@
+{
+  "description": "Detects exposed version control files (Git, SVN, Mercurial, Bazaar), configuration files, environment files, dependency manifests, backup files/archives, shell scripts, and sensitive OS/server artifacts",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: SCM, Config & Archive File Disclosure\n * ID: hunt-scm-disclosure\n * Category: Information Disclosure\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/insecure-source-code-management/\n * Community overlap: none\n *\n * Detects exposed version control metadata (Git, SVN, Mercurial, Bazaar),\n * configuration files, environment files, dependency manifests, backup files,\n * backup archives, shell/deploy scripts, and sensitive OS/server artifacts.\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  if (code !== 200) return;\n\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const contentLength = parseInt(respHeaders['content-length']?.[0] ?? '0', 10);\n  const body = response.getBody()?.toText() ?? '';\n\n  if (body.length > 500000) return;\n\n  // Reject if clearly an HTML error page\n  const bodyTrimmed = body.trimStart();\n  const looksHtml = contentType.includes('text/html')\n    || bodyTrimmed.startsWith('<!DOCTYPE') || bodyTrimmed.startsWith('<!doctype')\n    || bodyTrimmed.startsWith('<html') || bodyTrimmed.startsWith('<HTML');\n\n  const pathLower = path.toLowerCase();\n  const findings = [];\n\n  // --- Git ---\n  const gitPaths = {\n    '/.git/HEAD': /^ref: refs\\/heads\\//m,\n    '/.git/config': /\\[core\\]/m,\n    '/.git/COMMIT_EDITMSG': null, // Any content on 200 is a finding\n    '/.git/logs/HEAD': /^[0-9a-f]{40}\\s+[0-9a-f]{40}/m,\n  };\n\n  for (const [gitPath, pattern] of Object.entries(gitPaths)) {\n    if (path === gitPath || path.endsWith(gitPath)) {\n      if (!pattern || pattern.test(body)) {\n        findings.push({\n          title: 'DETECT: Exposed Git Repository',\n          detail: `Git file accessible: ${path}\\nContent confirms git repository\\nUse git-dumper or manual object enumeration to extract full source code`,\n          confidence: 'High',\n        });\n        break;\n      }\n    }\n  }\n\n  // Git objects\n  if (/\\/.git\\/objects\\/[0-9a-f]{2}\\/[0-9a-f]{38}$/.test(path)) {\n    findings.push({\n      title: 'DETECT: Exposed Git Object',\n      detail: `Git object accessible: ${path}\\nRepository objects can be enumerated to reconstruct source`,\n      confidence: 'High',\n    });\n  }\n\n  // --- SVN ---\n  if (/\\/.svn\\/(wc\\.db|entries|format)$/.test(path)) {\n    const isSvn = path.includes('wc.db')\n      ? body.includes('SQLite') || contentType.includes('application/x-sqlite') || contentLength > 1000\n      : true;\n    if (isSvn) {\n      findings.push({\n        title: 'DETECT: Exposed SVN Repository',\n        detail: `SVN file accessible: ${path}\\nUse svn-extractor to dump repository contents`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // SVN pristine files\n  if (/\\/.svn\\/pristine\\/[0-9a-f]{2}\\/[0-9a-f]+\\.svn-base$/.test(path)) {\n    findings.push({\n      title: 'DETECT: Exposed SVN Pristine File',\n      detail: `SVN pristine object accessible: ${path}`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Mercurial ---\n  if (/\\/.hg\\/(requires|branch|dirstate)$/.test(path)) {\n    const hgConfirm = /revlogv1|store|fncache|dotencode|default/m;\n    if (hgConfirm.test(body) || path.endsWith('/branch')) {\n      findings.push({\n        title: 'DETECT: Exposed Mercurial Repository',\n        detail: `Mercurial file accessible: ${path}\\nUse hg-dumper to extract repository contents`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Bazaar ---\n  if (/\\/.bzr\\/(README|branch\\/format|branch\\/last-revision|repository\\/pack-names)$/.test(path)) {\n    findings.push({\n      title: 'DETECT: Exposed Bazaar Repository',\n      detail: `Bazaar file accessible: ${path}\\nUse bzr-dumper to extract repository contents`,\n      confidence: 'High',\n    });\n  }\n\n  // --- .DS_Store ---\n  if (/\\/.DS_Store$/.test(path) && contentLength > 0) {\n    findings.push({\n      title: 'DETECT: Exposed .DS_Store File',\n      detail: `.DS_Store file accessible: ${path}\\nParse to enumerate directory contents (file/folder names)`,\n      confidence: 'Medium',\n    });\n  }\n\n  // --- Configuration files ---\n  const configFiles = [\n    { re: /^\\/.env(\\.local|\\.production|\\.staging|\\.development|\\.backup|\\.old)?$/i, name: '.env file' },\n    { re: /^\\/config\\.php$/i, name: 'config.php' },\n    { re: /^\\/wp-config\\.php$/i, name: 'wp-config.php' },\n    { re: /^\\/database\\.yml$/i, name: 'database.yml' },\n    { re: /^\\/settings\\.py$/i, name: 'settings.py' },\n    { re: /^\\/application\\.properties$/i, name: 'application.properties' },\n    { re: /^\\/web\\.config$/i, name: 'web.config' },\n    { re: /^\\/appsettings\\.json$/i, name: 'appsettings.json' },\n    { re: /^\\/appsettings\\.Development\\.json$/i, name: 'appsettings.Development.json' },\n    { re: /^\\/.gitignore$/i, name: '.gitignore (info disclosure)' },\n    { re: /^\\/composer\\.json$/i, name: 'composer.json' },\n    { re: /^\\/composer\\.lock$/i, name: 'composer.lock' },\n    { re: /^\\/package\\.json$/i, name: 'package.json' },\n    { re: /^\\/Gemfile\\.lock$/i, name: 'Gemfile.lock' },\n    { re: /^\\/requirements\\.txt$/i, name: 'requirements.txt' },\n    { re: /^\\/Dockerfile$/i, name: 'Dockerfile' },\n    { re: /^\\/docker-compose\\.ya?ml$/i, name: 'docker-compose.yml' },\n    { re: /^\\/Makefile$/i, name: 'Makefile' },\n    { re: /^\\/.htpasswd$/i, name: '.htpasswd' },\n    { re: /^\\/.htaccess$/i, name: '.htaccess' },\n    { re: /^\\/Gruntfile\\.js$/i, name: 'Gruntfile.js' },\n    { re: /^\\/Rakefile$/i, name: 'Rakefile' },\n    { re: /^\\/Jenkinsfile$/i, name: 'Jenkinsfile' },\n    { re: /^\\/.gitlab-ci\\.yml$/i, name: '.gitlab-ci.yml' },\n    { re: /^\\/phpinfo\\.php$/i, name: 'phpinfo.php' },\n    { re: /^\\/server-status$/i, name: 'Apache server-status' },\n    { re: /^\\/server-info$/i, name: 'Apache server-info' },\n    { re: /^\\/elmah\\.axd$/i, name: 'ELMAH error log' },\n    { re: /^\\/Thumbs\\.db$/i, name: 'Thumbs.db' },\n  ];\n\n  for (const { re, name } of configFiles) {\n    if (re.test(path)) {\n      const isReal = contentLength > 10 && !body.includes('404') && !body.includes('Not Found');\n      if (isReal) {\n        const hasSecrets = /password|secret|key|token|credential|api_key|aws_|stripe_/i.test(body);\n        findings.push({\n          title: `DETECT: Exposed Config File (${name})`,\n          detail: `Configuration file accessible: ${path}\\nContent-Length: ${contentLength}\\n${hasSecrets ? 'CONTAINS CREDENTIAL-LIKE PATTERNS — review immediately' : 'Review for sensitive information'}`,\n          confidence: hasSecrets ? 'High' : 'Medium',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Backup files ---\n  const backupExts = /\\.(bak|old|orig|backup|copy|tmp|save|swp|sav)$/i;\n  const backupTilde = /~$/;\n  const vimSwap = /\\.sw[a-p]$/;\n  if (backupExts.test(path) || backupTilde.test(path) || vimSwap.test(path)) {\n    const hasSource = /<\\?php|<\\?=|<%@|import\\s+java|require\\s+['\"]|from\\s+\\w+\\s+import|def\\s+\\w+\\(|function\\s+\\w+\\(/.test(body);\n    if (contentLength > 50) {\n      findings.push({\n        title: 'DETECT: Backup File Accessible',\n        detail: `Backup file accessible: ${path}\\nContent-Length: ${contentLength}\\n${hasSource ? 'Contains source code — review for hardcoded secrets' : 'Review file contents'}`,\n        confidence: hasSource ? 'High' : 'Medium',\n      });\n    }\n  }\n\n  // --- Backup archives ---\n  const archivePatterns = /^\\/(backup|site|web|www|app|source|src|htdocs|public_html|public|db|database|dump|export|data)\\.(zip|tar\\.gz|tgz|tar|sql|sql\\.gz|rar|7z)$/i;\n  const timestampArchive = /^\\/(backup|dump|export|db)[_-]\\d{4,}\\.?(zip|tar\\.gz|sql|rar)?$/i;\n  if (archivePatterns.test(path) || timestampArchive.test(path)) {\n    if (contentLength > 1000) {\n      findings.push({\n        title: 'DETECT: Backup Archive Accessible',\n        detail: `Backup archive accessible: ${path}\\nContent-Length: ${contentLength} bytes\\nMay contain full source code, database dumps, or credentials`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Shell/deploy scripts in webroot ---\n  const shellScripts = /^\\/(install|deploy|setup|configure|bootstrap|init|entrypoint|docker-entrypoint|build|release|start|run)\\.(sh|bash|py)$/i;\n  if (shellScripts.test(path)) {\n    const hasCredentials = /(password|secret|key|token|mysql|postgres|redis).*=/i.test(body);\n    if (contentLength > 20) {\n      findings.push({\n        title: 'DETECT: Shell Script in Webroot',\n        detail: `Deployment/build script accessible: ${path}\\n${hasCredentials ? 'Script contains credential-like patterns' : 'Review for deployment info and hardcoded values'}`,\n        confidence: hasCredentials ? 'High' : 'Medium',\n      });\n    }\n  }\n\n  // --- Git config content in response (path-independent) ---\n  if (!findings.length && code === 200) {\n    if (/\\[remote \"origin\"\\][\\s\\S]{0,200}url\\s*=\\s*/m.test(body) && /\\[core\\]/m.test(body)) {\n      findings.push({\n        title: 'DETECT: Git Config Content in Response',\n        detail: `Response body contains git config structure [core] + [remote \"origin\"]\\nPath: ${path}\\nMay indicate path traversal to .git/config`,\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-scm-disclosure:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Download exposed files and check for credentials, source code, or internal paths. For Git, attempt full repo reconstruction with git-dumper.\\nSkill: ~/.claude/skills/insecure-source-code-management/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "SCM / Config / Archive Disclosure",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.code.eq:200 AND req.path.regex:\"(?i)(/.git/|/.svn/|/.hg/|/.bzr/|/.env|/.DS_Store|/.gitignore|/.htpasswd|/.htaccess|/composer\\\\.json|/composer\\\\.lock|/package\\\\.json|/Gemfile|/requirements\\\\.txt|/Dockerfile|/docker-compose|/Jenkinsfile|/.gitlab-ci|/Makefile|/Rakefile|/Gruntfile|/phpinfo\\\\.php|/server-status|/server-info|/elmah\\\\.axd|/Thumbs\\\\.db|/wp-config|/database\\\\.yml|/settings\\\\.py|/application\\\\.properties|/appsettings|/web\\\\.config|/config\\\\.php|\\\\.(bak|old|orig|backup|copy|tmp|save|swp|sav)$|~$|\\\\.sw[a-p]$|/(backup|site|web|www|app|source|src|db|database|dump|export|data)\\\\.(zip|tar|tgz|sql|rar|7z)|/(install|deploy|setup|configure|bootstrap|init|entrypoint|build|release|start|run)\\\\.(sh|bash|py))\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "721e3f4d-3187-46fb-a8e4-160f37e29ea4",
+  "kind": "passive",
+  "name": "SCM, Config & Archive Disclosure"
+}

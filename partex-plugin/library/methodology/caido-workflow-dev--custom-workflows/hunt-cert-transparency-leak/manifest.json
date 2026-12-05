@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects subdomain information leaked via certificate details in error pages, response bodies, and headers",
+  "id": "hunt-cert-transparency-leak",
+  "name": "Certificate Transparency Leak",
+  "version": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects HTML responses missing both X-Frame-Options and CSP frame-ancestors directives, with elevated confidence for authenticated pages",
+  "id": "hunt-clickjacking-surface",
+  "name": "Clickjacking Surface Detector",
+  "version": "1.0.0"
+}

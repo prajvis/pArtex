@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects web cache deception indicators including cache HIT on authenticated responses, static extension appending on dynamic content, missing cache directives, unkeyed header reflection, and URL delimiter probes",
+  "id": "hunt-web-cache-deception-surface",
+  "name": "Web Cache Deception Surface",
+  "version": "1.0.0"
+}

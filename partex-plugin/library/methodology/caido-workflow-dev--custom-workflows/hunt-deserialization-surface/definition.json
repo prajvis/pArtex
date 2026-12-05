@@ -1,0 +1,185 @@
+{
+  "description": "Detects insecure deserialization surfaces: Java, PHP, .NET, Python pickle, Ruby Marshal, and Node.js serialization formats in requests and deserialization errors in responses",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Deserialization Surface Mapper\n * ID: hunt-deserialization-surface\n * Category: Injection\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/insecure-deserialization/\n * Community overlap: detect-viewstate (covers __VIEWSTATE presence; we extend with full deserialization format detection)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqBody = request.getBody()?.toText() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqContentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Skip binary content types\n  if (\n    respContentType.includes('image/') ||\n    respContentType.includes('audio/') ||\n    respContentType.includes('video/') ||\n    respContentType.includes('font/')\n  ) return;\n\n  const findings = [];\n\n  // Collect all request value sources to scan for serialized object prefixes\n  // Cookies\n  const cookieHeader = reqHeaders['cookie']?.[0] ?? '';\n  const cookies = [];\n  for (const part of cookieHeader.split(';')) {\n    const trimmed = part.trim();\n    const eqIdx = trimmed.indexOf('=');\n    if (eqIdx !== -1) {\n      cookies.push({\n        name: trimmed.substring(0, eqIdx).trim(),\n        value: trimmed.substring(eqIdx + 1).trim(),\n      });\n    }\n  }\n\n  // --- Detection 1: Java serialized object (rO0AB prefix) ---\n  // Check cookies, query params, POST body values\n  const javaSerialPrefix = /rO0AB/;\n\n  let javaSerialSource = '';\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (javaSerialPrefix.test(cookieVal)) {\n      javaSerialSource = `cookie: ${cookieName}`;\n      break;\n    }\n  }\n\n  if (!javaSerialSource) {\n    const allValues = [...query.split('&'), ...reqBody.split('&')];\n    for (const pair of allValues) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1 && javaSerialPrefix.test(pair.substring(eqIdx + 1))) {\n        javaSerialSource = `parameter: ${pair.substring(0, eqIdx)}`;\n        break;\n      }\n    }\n  }\n\n  if (!javaSerialSource && javaSerialPrefix.test(reqBody)) {\n    javaSerialSource = 'request body';\n  }\n\n  if (javaSerialSource) {\n    findings.push({\n      title: 'DETECT: Java Serialized Object in Request (rO0AB)',\n      detail: `Java serialized object base64 prefix \"rO0AB\" detected in ${javaSerialSource}\\nThis is the magic bytes for Java ObjectInputStream serialization\\nTest with ysoserial payloads for gadget chains: CommonsCollections, Spring, Groovy\\nCheck if deserialization occurs before authentication`,\n      confidence: 'High',\n      slug: 'JavaSerial',\n    });\n  }\n\n  // --- Detection 2: GZip+Java serialized object (H4sIAAAAAAAAAJ prefix) ---\n  const gzipSerialPrefix = /H4sIAAAAAAAAAJ/;\n  let gzipSerialSource = '';\n\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (gzipSerialPrefix.test(cookieVal)) {\n      gzipSerialSource = `cookie: ${cookieName}`;\n      break;\n    }\n  }\n\n  if (!gzipSerialSource) {\n    const allValues = [...query.split('&'), ...reqBody.split('&')];\n    for (const pair of allValues) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1 && gzipSerialPrefix.test(pair.substring(eqIdx + 1))) {\n        gzipSerialSource = `parameter: ${pair.substring(0, eqIdx)}`;\n        break;\n      }\n    }\n  }\n\n  if (!gzipSerialSource && gzipSerialPrefix.test(reqBody)) {\n    gzipSerialSource = 'request body';\n  }\n\n  if (gzipSerialSource) {\n    findings.push({\n      title: 'DETECT: GZip-Compressed Java Serialized Object in Request',\n      detail: `GZip+Base64 serialized object prefix \"H4sIAAAAAAAAAJ\" detected in ${gzipSerialSource}\\nIndicates GZip-wrapped Java ObjectInputStream serialization\\nTest with ysoserial with GZip wrapping, or Java deserialization frameworks (XStream, Kryo)\\nCheck classpath for available gadget chains`,\n      confidence: 'High',\n      slug: 'GzipJavaSerial',\n    });\n  }\n\n  // --- Detection 3: Content-Type indicating Java serialization ---\n  if (\n    reqContentType.includes('application/x-java-serialized-object') ||\n    reqContentType.includes('application/x-java-object')\n  ) {\n    findings.push({\n      title: 'DETECT: Java Serialization Content-Type in Request',\n      detail: `Request Content-Type \"${reqContentType}\" explicitly signals Java serialization\\nEndpoint is designed to deserialize Java objects\\nTest with ysoserial payloads for all available gadget chains\\nCheck for JMX, RMI, or custom deserialization endpoints`,\n      confidence: 'High',\n      slug: 'JavaSerialCT',\n    });\n  }\n\n  // --- Detection 4: Apache Shiro rememberMe cookie ---\n  const shiroCookie = cookies.find((c) => c.name === 'rememberMe');\n  if (shiroCookie) {\n    findings.push({\n      title: 'DETECT: Apache Shiro rememberMe Cookie (Deserialization Target)',\n      detail: `Apache Shiro \"rememberMe\" cookie detected\\nShiro deserializes this cookie value using Java ObjectInputStream after AES decryption\\nTest with known default Shiro keys (kPH+bIxk5D2deZiIxcaaaA==, etc.)\\nUse shiro-exploit or ysoserial to generate payloads encrypted with default key\\nCVE-2016-4437 and variants affect versions before 1.2.5`,\n      confidence: 'High',\n      slug: 'ShiroRememberMe',\n    });\n  }\n\n  // --- Detection 5: PHP serialized objects in request ---\n  const phpObjectRe = /O:\\d+:\"[^\"]+\"/;\n  const phpArrayRe = /a:\\d+:\\{/;\n\n  let phpSerialSource = '';\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (phpObjectRe.test(cookieVal) || phpArrayRe.test(cookieVal)) {\n      phpSerialSource = `cookie: ${cookieName}`;\n      break;\n    }\n  }\n\n  if (!phpSerialSource) {\n    const allValues = [...query.split('&'), ...reqBody.split('&')];\n    for (const pair of allValues) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1) {\n        const val = pair.substring(eqIdx + 1);\n        if (phpObjectRe.test(val) || phpArrayRe.test(val)) {\n          phpSerialSource = `parameter: ${pair.substring(0, eqIdx)}`;\n          break;\n        }\n      }\n    }\n  }\n\n  if (!phpSerialSource && (phpObjectRe.test(reqBody) || phpArrayRe.test(reqBody))) {\n    phpSerialSource = 'request body';\n  }\n\n  if (phpSerialSource) {\n    findings.push({\n      title: 'DETECT: PHP Serialized Object in Request',\n      detail: `PHP serialized object or array detected in ${phpSerialSource}\\nTest with PHP object injection payloads targeting available classes with magic methods\\nLook for __wakeup(), __destruct(), __toString() gadget chains\\nTest for arbitrary object instantiation, file write, or code execution`,\n      confidence: 'High',\n      slug: 'PHPSerial',\n    });\n  }\n\n  // --- Detection 6: .NET BinaryFormatter (AAEAAAD prefix) ---\n  const dotNetBinaryPrefix = /AAEAAAD/;\n  let dotNetSource = '';\n\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (dotNetBinaryPrefix.test(cookieVal)) {\n      dotNetSource = `cookie: ${cookieName}`;\n      break;\n    }\n  }\n\n  if (!dotNetSource) {\n    const allValues = [...query.split('&'), ...reqBody.split('&')];\n    for (const pair of allValues) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1 && dotNetBinaryPrefix.test(pair.substring(eqIdx + 1))) {\n        dotNetSource = `parameter: ${pair.substring(0, eqIdx)}`;\n        break;\n      }\n    }\n  }\n\n  if (!dotNetSource && dotNetBinaryPrefix.test(reqBody)) {\n    dotNetSource = 'request body';\n  }\n\n  if (dotNetSource) {\n    findings.push({\n      title: 'DETECT: .NET BinaryFormatter Serialized Object in Request',\n      detail: `.NET BinaryFormatter base64 prefix \"AAEAAAD\" detected in ${dotNetSource}\\nTest with ysoserial.net payloads targeting TypeConfuseDelegate, ActivitySurrogateSelectorFromFile, etc.\\nCheck .NET version — BinaryFormatter is deprecated in .NET 5+ but still used in legacy apps\\nTest ObjectDataProvider and WindowsIdentity gadget chains`,\n      confidence: 'High',\n      slug: 'DotNetBinary',\n    });\n  }\n\n  // --- Detection 7: .NET serialization Content-Type ---\n  if (reqContentType.includes('application/x-dotnet-serialized')) {\n    findings.push({\n      title: 'DETECT: .NET Serialization Content-Type in Request',\n      detail: `Request Content-Type \"${reqContentType}\" indicates .NET serialization endpoint\\nTest with ysoserial.net payloads: BinaryFormatter, SoapFormatter, NetDataContractSerializer\\nCheck for gadget chains available in the application's .NET assembly set`,\n      confidence: 'High',\n      slug: 'DotNetSerialCT',\n    });\n  }\n\n  // --- Detection 8: __VIEWSTATE with extended format analysis ---\n  const viewstateParam = '__VIEWSTATE';\n  let viewstateValue = '';\n\n  for (const pair of reqBody.split('&')) {\n    const eqIdx = pair.indexOf('=');\n    if (eqIdx !== -1 && pair.substring(0, eqIdx) === viewstateParam) {\n      viewstateValue = pair.substring(eqIdx + 1);\n      break;\n    }\n  }\n\n  if (viewstateValue) {\n    const isEncrypted = !viewstateValue.startsWith('%2F'); // Likely encrypted/MAC-protected if no leading /\n    findings.push({\n      title: `DETECT: ASP.NET __VIEWSTATE Deserialization Surface (${isEncrypted ? 'MAC-protected or encrypted' : 'unprotected'})`,\n      detail: `ASP.NET __VIEWSTATE parameter detected\\nFormat: ${isEncrypted ? 'Appears MAC-protected or encrypted — check for weak machineKey' : 'Appears unprotected — may be injectable directly'}\\nTest for machineKey disclosure via error messages, web.config exposure, or padding oracle\\nUse ysoserial.net -p ViewState with known or derived machineKey\\nCheck if enableViewStateMac=false or ViewStateEncryptionMode=Never is set`,\n      confidence: isEncrypted ? 'Medium' : 'High',\n      slug: 'ViewState',\n    });\n  }\n\n  // --- Detection 9: Python pickle (gASV prefix) ---\n  const picklePrefix = /gASV/;\n  let pickleSource = '';\n\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (picklePrefix.test(cookieVal)) {\n      pickleSource = `cookie: ${cookieName}`;\n      break;\n    }\n  }\n\n  if (!pickleSource) {\n    const allValues = [...query.split('&'), ...reqBody.split('&')];\n    for (const pair of allValues) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1 && picklePrefix.test(pair.substring(eqIdx + 1))) {\n        pickleSource = `parameter: ${pair.substring(0, eqIdx)}`;\n        break;\n      }\n    }\n  }\n\n  if (pickleSource) {\n    findings.push({\n      title: 'DETECT: Python Pickle Serialized Object in Request',\n      detail: `Python pickle base64 prefix \"gASV\" detected in ${pickleSource}\\nPickle deserialization allows arbitrary code execution via __reduce__ override\\nTest with: import os; os.system(\"id\") wrapped in pickle.dumps()\\nEven sandbox environments may be escapable via pickle`,\n      confidence: 'High',\n      slug: 'PythonPickle',\n    });\n  }\n\n  // --- Detection 10: Suspicious base64 session cookies ---\n  const sessionCookieNames = ['session', 'state', 'data', 'token'];\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (sessionCookieNames.includes(cookieName.toLowerCase())) {\n      // Check if value is pure base64 (no spaces, reasonable length)\n      if (/^[A-Za-z0-9+/\\-_]{20,}={0,2}$/.test(cookieVal)) {\n        // Check if it starts with known pickle or serialization markers after decoding\n        if (picklePrefix.test(cookieVal) || javaSerialPrefix.test(cookieVal) || gzipSerialPrefix.test(cookieVal)) {\n          // Already caught above, skip\n          break;\n        }\n        // Flag as potential serialized session for investigation\n        findings.push({\n          title: `DETECT: Base64 Session Cookie for Deserialization Investigation (${cookieName})`,\n          detail: `Cookie \"${cookieName}\" contains a base64-like value (${cookieVal.substring(0, 40)}...)\\nMay contain a serialized session object — decode and inspect format\\nTest for Python pickle (gASV), Ruby Marshal (BAhJ/BAgK), or custom serialization\\nModify decoded content and re-encode to test deserialization`,\n          confidence: 'Low',\n          slug: `SessionCookie${cookieName}`,\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Detection 11: Ruby Marshal (BAh / BAgK prefix) ---\n  const rubyMarshalPrefixes = [/BAgK/, /BAh[A-Za-z]/];\n  let rubySource = '';\n\n  for (const { name: cookieName, value: cookieVal } of cookies) {\n    if (rubyMarshalPrefixes.some((re) => re.test(cookieVal))) {\n      rubySource = `cookie: ${cookieName}`;\n      break;\n    }\n  }\n\n  if (!rubySource) {\n    const allValues = [...query.split('&'), ...reqBody.split('&')];\n    for (const pair of allValues) {\n      const eqIdx = pair.indexOf('=');\n      if (eqIdx !== -1) {\n        const val = pair.substring(eqIdx + 1);\n        if (rubyMarshalPrefixes.some((re) => re.test(val))) {\n          rubySource = `parameter: ${pair.substring(0, eqIdx)}`;\n          break;\n        }\n      }\n    }\n  }\n\n  if (rubySource) {\n    findings.push({\n      title: 'DETECT: Ruby Marshal Serialized Object in Request',\n      detail: `Ruby Marshal serialized object prefix detected in ${rubySource}\\nRuby Marshal.load is equivalent to eval — allows RCE via gadget chains\\nTest with universal Ruby deserialization payload targeting Gem::Requirement\\nCheck if Rails or Rack session uses Marshal without HMAC verification`,\n      confidence: 'High',\n      slug: 'RubyMarshal',\n    });\n  }\n\n  // --- Detection 12: Node.js node-serialize / funcster patterns ---\n  const nodeSerializeRe = /_\\$ND_FUNC\\$_/;\n  const funcsterRe = /__js_function/;\n\n  if (nodeSerializeRe.test(reqBody) || funcsterRe.test(reqBody)) {\n    const libName = nodeSerializeRe.test(reqBody) ? 'node-serialize (_$ND_FUNC$_)' : 'funcster (__js_function)';\n    findings.push({\n      title: `DETECT: Node.js Unsafe Deserialization Pattern (${libName})`,\n      detail: `Request body contains Node.js deserialization marker: ${libName}\\nThis allows IIFE (immediately invoked function expression) injection for RCE\\nTest payload: {\"rce\":\"_$ND_FUNC$_function(){ require('child_process').exec('id') }()\"}\\nCheck if node-serialize, funcster, or serialize-javascript is used unsafely`,\n      confidence: 'High',\n      slug: 'NodeSerialize',\n    });\n  }\n\n  // --- Detection 13: Deserialization error strings in response ---\n  const deserialErrors = [\n    { re: /ClassNotFoundException/i, name: 'ClassNotFoundException (Java)' },\n    { re: /java\\.io\\.InvalidClassException/i, name: 'java.io.InvalidClassException' },\n    { re: /java\\.io\\.StreamCorruptedException/i, name: 'java.io.StreamCorruptedException' },\n    { re: /unserialize\\(\\):\\s*Error at offset/i, name: 'PHP unserialize() error' },\n    { re: /UnpicklingError/i, name: 'Python UnpicklingError' },\n    { re: /_pickle\\.UnpicklingError/i, name: 'Python _pickle.UnpicklingError' },\n    { re: /SerializationException/i, name: '.NET SerializationException' },\n    { re: /com\\.thoughtworks\\.xstream/i, name: 'XStream (Java XML deserialization)' },\n    { re: /org\\.yaml\\.snakeyaml/i, name: 'SnakeYAML (Java YAML deserialization)' },\n    { re: /Cannot deserialize/i, name: 'Cannot deserialize (Jackson)' },\n    { re: /MismatchedInputException/i, name: 'MismatchedInputException (Jackson)' },\n    { re: /Marshal\\.load/i, name: 'Ruby Marshal.load exposed' },\n    { re: /Marshal::TypeError/i, name: 'Ruby Marshal::TypeError' },\n  ];\n\n  for (const { re, name } of deserialErrors) {\n    if (re.test(respBody)) {\n      findings.push({\n        title: `DETECT: Deserialization Error in Response (${name})`,\n        detail: `Response contains deserialization error: ${name}\\nThis confirms a deserialization operation is occurring and errors reach the client\\nIdentify the serialization format and test with format-appropriate payloads\\nCheck if the error leaks class names or stack traces for gadget chain discovery`,\n        confidence: 'High',\n        slug: 'DeserialError',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 14: Response Content-Type indicating serialized object ---\n  if (\n    respContentType.includes('application/x-java-serialized-object') ||\n    respContentType.includes('application/x-java-object')\n  ) {\n    findings.push({\n      title: 'DETECT: Java Serialized Object in Response Content-Type',\n      detail: `Response Content-Type \"${respContentType}\" indicates server is returning a Java serialized object\\nBidirectional serialization endpoints may deserialize request bodies of the same type\\nTest by sending modified serialized objects in request body with same Content-Type\\nUse ysoserial to craft payloads for available gadget chains`,\n      confidence: 'High',\n      slug: 'JavaSerialRespCT',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-deserialization-surface:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nStatus: ${code}\\nConfidence: ${f.confidence}\\n${f.detail}\\nSkill: ~/.claude/skills/insecure-deserialization/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Deserialization Surface Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "5f57d387-859f-42ce-be43-67db4bdff9b9",
+  "kind": "passive",
+  "name": "Deserialization Surface Mapper"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Detects OAuth/OIDC endpoints, implicit flow usage, missing state/nonce parameters, client_secret exposure, redirect_uri traversal, and known OAuth providers",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: OAuth / OIDC Surface Mapper\n * ID: hunt-oauth-oidc-surface-mapper\n * Category: Authentication\n * Colour: #a855f7\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/oauth-misconfiguration/\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const query = request.getQuery() ?? '';\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respBody = response.getBody()?.toText() ?? '';\n  const reqBody = request.getBody()?.toText() ?? '';\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const url = `${path}${query ? '?' + query : ''}`;\n\n  // Body size guard\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const findings = [];\n\n  // --- Detection 1: OAuth/OIDC endpoints ---\n  const oauthPathRe = /\\/(oauth|oauth2|authorize|token|userinfo|callback|\\.well-known\\/openid-configuration|\\.well-known\\/oauth-authorization-server|login\\/oauth|auth\\/realms)(\\/|$|\\?)/i;\n  if (oauthPathRe.test(path) && code >= 200 && code < 400) {\n    findings.push({\n      slug: 'oauth-endpoint',\n      title: 'DETECT: OAuth/OIDC Endpoint',\n      detail: `OAuth/OIDC endpoint detected: ${path}\\nStatus: ${code}\\nMap all OAuth endpoints to understand the authorization flow`,\n    });\n  }\n\n  // --- Detection 2: Implicit flow (response_type=token) ---\n  const implicitFlowRe = /response_type=token(?:&|$)/i;\n  if (implicitFlowRe.test(query) || implicitFlowRe.test(reqBody)) {\n    findings.push({\n      slug: 'implicit-flow',\n      title: 'DETECT: OAuth Implicit Flow',\n      detail: `Implicit flow detected (response_type=token) in ${implicitFlowRe.test(query) ? 'query string' : 'request body'}\\nPath: ${path}\\nImplicit flow exposes tokens in URL fragments — test for token leakage via Referer header and browser history`,\n    });\n  }\n\n  // --- Detection 3: Missing state parameter in authorization request ---\n  const isAuthzRequest = /response_type=/i.test(query) || /response_type=/i.test(reqBody);\n  if (isAuthzRequest) {\n    const hasState = /state=/i.test(query) || /state=/i.test(reqBody);\n    if (!hasState) {\n      findings.push({\n        slug: 'missing-state',\n        title: 'DETECT: OAuth Missing State Parameter',\n        detail: `Authorization request missing state parameter — CSRF vector\\nPath: ${path}\\nAn attacker can initiate OAuth flow and trick victim into completing it with attacker's code/token`,\n      });\n    }\n  }\n\n  // --- Detection 4: Missing nonce in OIDC requests ---\n  if (isAuthzRequest && (/openid/i.test(query) || /openid/i.test(reqBody))) {\n    const hasNonce = /nonce=/i.test(query) || /nonce=/i.test(reqBody);\n    if (!hasNonce) {\n      findings.push({\n        slug: 'missing-nonce',\n        title: 'DETECT: OIDC Missing Nonce Parameter',\n        detail: `OIDC authorization request missing nonce parameter\\nPath: ${path}\\nMissing nonce allows replay attacks with stolen ID tokens`,\n      });\n    }\n  }\n\n  // --- Detection 5: client_secret in query string or URL ---\n  if (/client_secret=/i.test(query)) {\n    findings.push({\n      slug: 'client-secret-url',\n      title: 'DETECT: Client Secret in Query String',\n      detail: `client_secret exposed in URL query string\\nPath: ${path}\\nClient secrets in URLs leak via Referer headers, server logs, and browser history — must be in POST body only`,\n    });\n  }\n\n  // --- Detection 6: redirect_uri with path traversal ---\n  const redirectUriMatch = url.match(/redirect_uri=([^&]*)/i) || reqBody.match(/redirect_uri=([^&]*)/i);\n  if (redirectUriMatch) {\n    const redirectValue = decodeURIComponent(redirectUriMatch[1]);\n    if (/\\/\\.\\.\\//i.test(redirectValue) || /%2e%2e%2f/i.test(redirectUriMatch[1]) || /%252e/i.test(redirectUriMatch[1])) {\n      findings.push({\n        slug: 'redirect-uri-traversal',\n        title: 'DETECT: OAuth redirect_uri Path Traversal',\n        detail: `redirect_uri contains path traversal: ${redirectValue}\\nPath: ${path}\\nTest if traversal bypasses redirect_uri validation to redirect tokens to attacker-controlled paths`,\n      });\n    }\n  }\n\n  // --- Detection 7: OAuth code in Location header ---\n  if (code >= 300 && code < 400) {\n    const location = respHeaders['location']?.[0] ?? '';\n    if (/[?&]code=[a-zA-Z0-9._~-]{8,}/i.test(location)) {\n      findings.push({\n        slug: 'code-in-redirect',\n        title: 'DETECT: OAuth Code in Redirect',\n        detail: `Authorization code found in redirect Location header\\nRedirect: ${location.substring(0, 200)}\\nVerify code is single-use, short-lived, and bound to client_id and redirect_uri`,\n      });\n    }\n  }\n\n  // --- Detection 8: Known OAuth provider endpoints ---\n  const providerRe = /login\\.microsoftonline\\.com|accounts\\.google\\.com|cognito-idp\\.[a-z0-9-]+\\.amazonaws\\.com|auth0\\.com|okta\\.com/i;\n  if (providerRe.test(host) || providerRe.test(respBody.substring(0, 5000))) {\n    findings.push({\n      slug: 'oauth-provider',\n      title: 'DETECT: Known OAuth Provider',\n      detail: `Known OAuth/OIDC provider detected: ${host}\\nPath: ${path}\\nIdentify provider-specific misconfigurations (Azure AD tenant enumeration, Google OAuth scope escalation, Cognito user pool enumeration)`,\n    });\n  }\n\n  // --- Detection 9: postMessage accepting any origin ---\n  if (contentType.includes('text/html') && code >= 200 && code < 300) {\n    const postMessageRe = /postMessage\\s*\\([^)]*,\\s*['\"][*]['\"]\\s*\\)/;\n    if (postMessageRe.test(respBody)) {\n      findings.push({\n        slug: 'postmessage-wildcard',\n        title: 'DETECT: postMessage Wildcard Origin in OAuth Flow',\n        detail: `postMessage with wildcard origin (*) found in response\\nPath: ${path}\\nTokens sent via postMessage with '*' origin can be intercepted by any window — test for token theft`,\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-oauth-oidc-surface-mapper:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\n${f.detail}\\nNext step: Map full OAuth flow, test redirect_uri manipulation, check token binding and expiry\\nSkill: ~/.claude/skills/oauth-misconfiguration/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "OAuth / OIDC Surface Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.path.regex:\"(?i)/(oauth|oauth2|authorize|token|userinfo|callback|\\\\.well-known/openid-configuration|\\\\.well-known/oauth-authorization-server|login/oauth|auth/realms)(/|$|\\\\?)\" OR req.raw.regex:\"(?i)(response_type|grant_type|client_id|redirect_uri)=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "c7e39a1b-4d82-4f6e-b5a3-9c2d7e8f1a04",
+  "kind": "passive",
+  "name": "OAuth / OIDC Surface Mapper"
+}

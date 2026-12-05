@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects infrastructure patterns indicating request smuggling surface: TE+CL coexistence, HTTP/2 downgrade, mixed proxy fingerprints, and CDN-specific quirks",
+  "id": "hunt-request-smuggling-indicators",
+  "name": "Request Smuggling Indicators",
+  "version": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects CSS injection indicators including style context reflection, @import callbacks, CSS exfiltration patterns, PDF generator endpoints, style-permissive CSP, and theme customization endpoints",
+  "id": "hunt-css-injection-surface",
+  "name": "CSS Injection Surface",
+  "version": "1.0.0"
+}

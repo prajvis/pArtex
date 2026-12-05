@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects old or deprecated API versions still accessible that may have weaker security controls",
+  "id": "hunt-api-versioning-surface",
+  "name": "API Versioning Surface",
+  "version": "1.0.0"
+}

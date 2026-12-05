@@ -1,0 +1,185 @@
+{
+  "description": "Detects cloud provider error pages indicating unclaimed resources vulnerable to subdomain takeover",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Subdomain Takeover Indicators\n * ID: hunt-subdomain-takeover\n * Category: Cloud & Infrastructure\n * Colour: #ef4444\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/subdomain-takeover/\n * Community overlap: none\n *\n * Service vulnerability status sourced from EdOverflow/can-i-take-over-xyz.\n * Last synced: 2026-03-27\n *\n * NOT VULNERABLE services are excluded from detection:\n *   AWS ELB, Acquia, Akamai, CloudFront, Desk, DreamHost, Fastly, Firebase,\n *   Fly.io, Freshdesk, GitLab, Google Cloud Storage, Google Sites, HubSpot,\n *   Instapage, Key CDN, Kinsta, MailChimp, Sendgrid, Squarespace, Statuspage,\n *   Unbounce, UserVoice, WP Engine, Zendesk\n */\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // ── Confirmed Vulnerable Services ──────────────────────────────────────────\n  // These services are confirmed takeover-able per can-i-take-over-xyz.\n  // Status: Vulnerable\n  const vulnerableSignatures = [\n    // AWS S3\n    [/NoSuchBucket/i, 'Amazon S3', 'S3 bucket does not exist — can be claimed by anyone in the same region'],\n    [/The specified bucket does not exist/i, 'Amazon S3', 'S3 bucket not found — claimable'],\n    // AWS Elastic Beanstalk\n    [/404 Not Found[\\s\\S]{0,200}nginx[\\s\\S]{0,200}elasticbeanstalk/i, 'AWS Elastic Beanstalk', 'Elastic Beanstalk environment not found — CNAME claimable'],\n    // Microsoft Azure (13 domain patterns)\n    [/This web app is stopped/i, 'Azure Web App', 'Azure web app stopped — reclaimable via azurewebsites.net'],\n    [/Web App - Unavailable/i, 'Azure Web App', 'Azure web app unavailable — may be reclaimable'],\n    [/\\.azurewebsites\\.net[\\s\\S]{0,100}404/i, 'Azure Web App', 'Azure default 404 — app does not exist'],\n    // Agile CRM\n    [/Sorry, this page is no longer available\\./i, 'Agile CRM', 'Agile CRM page removed — domain claimable'],\n    // Airee.ru\n    [/\\u041E\\u0448\\u0438\\u0431\\u043A\\u0430 402/i, 'Airee.ru', 'Airee.ru unpaid service — domain claimable'],\n    // Anima\n    [/The page you were looking for does not exist\\./i, 'Anima', 'Anima app — page not found, domain claimable via animaapp.io'],\n    // Bitbucket\n    [/Repository not found/i, 'Bitbucket', 'Bitbucket Pages — repo not found, namespace claimable'],\n    // Campaign Monitor\n    [/Trying to access your account\\?/i, 'Campaign Monitor', 'Campaign Monitor — account not configured for this domain'],\n    // Canny\n    [/Company Not Found/i, 'Canny', 'Canny — company not found, subdomain claimable'],\n    [/There is no such company/i, 'Canny', 'Canny — company does not exist'],\n    // Cargo Collective\n    [/If you're the site owner, log in to launch this site/i, 'Cargo Collective', 'Cargo — site not launched, domain claimable'],\n    // Digital Ocean\n    [/Domain uses DO name servers with no records in DO/i, 'Digital Ocean', 'DigitalOcean DNS — no records configured'],\n    // Discourse\n    [/NXDOMAIN[\\s\\S]{0,100}trydiscourse/i, 'Discourse', 'Discourse — NXDOMAIN on trydiscourse.com CNAME'],\n    // Gemfury\n    [/404: This page could not be found\\./i, 'Gemfury', 'Gemfury — page not found via furyns.com CNAME'],\n    // Getresponse\n    [/With GetResponse Landing Pages, lead generation/i, 'Getresponse', 'Getresponse — unclaimed landing page'],\n    // Ghost\n    [/Site unavailable/i, 'Ghost', 'Ghost — site unavailable, domain claimable via ghost.io'],\n    [/Failed to resolve DNS path/i, 'Ghost', 'Ghost — DNS resolution failed'],\n    // HatenaBlog\n    [/404 Blog is not found/i, 'HatenaBlog', 'HatenaBlog — blog not found, subdomain claimable'],\n    // Help Juice\n    [/We could not find what you're looking for\\./i, 'Help Juice', 'Help Juice — page not found via helpjuice.com'],\n    // Help Scout\n    [/No settings were found for this company:/i, 'Help Scout', 'Help Scout — no company settings, domain claimable via helpscoutdocs.com'],\n    // Helprace\n    [/Alias not configured/i, 'Helprace', 'Helprace — alias not configured, domain claimable'],\n    // JetBrains YouTrack\n    [/is not a registered InCloud YouTrack/i, 'JetBrains YouTrack', 'YouTrack InCloud — instance not registered, claimable via youtrack.cloud'],\n    // LaunchRock\n    [/It looks like you may have taken a wrong turn/i, 'LaunchRock', 'LaunchRock — page not found via launchrock.com'],\n    // Ngrok\n    [/Tunnel .*\\.ngrok\\.io not found/i, 'Ngrok', 'Ngrok — tunnel not found, subdomain claimable'],\n    // Pantheon\n    [/404 error unknown site/i, 'Pantheon', 'Pantheon — unknown site, domain claimable'],\n    [/The gods are wise/i, 'Pantheon', 'Pantheon — default error page'],\n    // Pingdom\n    [/Sorry, couldn't find the status page/i, 'Pingdom', 'Pingdom — status page not found'],\n    // Readme.io\n    [/The creators of this project are still working/i, 'Readme.io', 'Readme.io — project not ready, domain claimable'],\n    // Readthedocs\n    [/The link you have followed or the URL/i, 'Readthedocs', 'Read the Docs — project not found'],\n    // Short.io\n    [/Link does not exist/i, 'Short.io', 'Short.io — link not found, domain claimable'],\n    // SmartJobBoard\n    [/This job board website is either expired/i, 'SmartJobBoard', 'SmartJobBoard — expired board, IP 52.16.160.97 claimable'],\n    // Strikingly\n    [/PAGE NOT FOUND\\./i, 'Strikingly', 'Strikingly — page not found via strikinglydns.com'],\n    // Surge.sh\n    [/project not found/i, 'Surge.sh', 'Surge — project not deployed, subdomain claimable'],\n    // SurveySparrow\n    [/Account not found\\./i, 'SurveySparrow', 'SurveySparrow — account not found via surveysparrow.com'],\n    // Uberflip\n    [/The URL you've accessed does not provide a hub/i, 'Uberflip', 'Uberflip — hub not found via read.uberflip.com'],\n    // Uptimerobot\n    [/page not found[\\s\\S]{0,100}uptimerobot/i, 'Uptimerobot', 'UptimeRobot — page not found via stats.uptimerobot.com'],\n    // WordPress.com\n    [/Do you want to register .*\\.wordpress\\.com/i, 'WordPress.com', 'WordPress.com — subdomain available for registration'],\n    // Worksites\n    [/Hello! Sorry, but the website you're looking/i, 'Worksites', 'Worksites — domain not configured via worksites.net'],\n  ];\n\n  // ── Edge Case Services ─────────────────────────────────────────────────────\n  // These services have conditional vulnerability — takeover may or may not be\n  // possible depending on the provider's current configuration, account state,\n  // or additional verification requirements. Flagged as Medium confidence.\n  const edgeCaseSignatures = [\n    // GitHub Pages — edge case: requires matching repo name\n    [/There isn't a GitHub Pages site here/i, 'GitHub Pages', 'CNAME to GitHub Pages with no repo — takeover possible if matching username/org available'],\n    // Heroku — edge case: app name may be reserved\n    [/No such app/i, 'Heroku', 'Heroku — app not found, takeover possible if app name is not reserved'],\n    [/herokucdn\\.com\\/error-pages/i, 'Heroku', 'Heroku error page — app may be unclaimed'],\n    // Shopify — edge case: requires Shopify verification\n    [/Sorry, this shop is currently unavailable/i, 'Shopify', 'Shopify — store not configured, takeover may require Shopify domain verification'],\n    // Netlify — edge case: requires domain verification since 2020\n    [/Not Found - Request ID/i, 'Netlify', 'Netlify — site not found, takeover may require domain verification'],\n    // Tumblr — edge case\n    [/There's nothing here/i, 'Tumblr', 'Tumblr — custom domain not configured, takeover may be possible'],\n    [/Whatever you were looking for/i, 'Tumblr', 'Tumblr — page not found'],\n    // Vercel — edge case: project name must match\n    [/The deployment you are trying to reach does not exist/i, 'Vercel', 'Vercel — deployment not found, takeover possible if project name available'],\n    [/DEPLOYMENT_NOT_FOUND/i, 'Vercel', 'Vercel — deployment not found'],\n    // Webflow — edge case\n    [/The page you are looking for[\\s\\S]{0,50}doesn't exist/i, 'Webflow', 'Webflow — page not found, takeover may be possible'],\n    // Wix — edge case\n    [/Looks Like This Domain Isn't Connected/i, 'Wix', 'Wix — domain not connected, takeover may be possible'],\n    // Intercom — edge case\n    [/Uh oh\\. That page doesn't exist/i, 'Intercom', 'Intercom — page not found'],\n    // Landingi — edge case\n    [/It looks like you're lost/i, 'Landingi', 'Landingi — page not found'],\n    // Mashery — edge case\n    [/Unrecognized domain/i, 'Mashery', 'Mashery — unrecognized domain'],\n    // Smartling — edge case\n    [/Domain is not configured/i, 'Smartling', 'Smartling — domain not configured'],\n    // Tilda — edge case\n    [/Please renew your subscription/i, 'Tilda', 'Tilda — expired subscription, may be claimable'],\n    // Frontify — edge case\n    [/Oops.*looks like you got lost/i, 'Frontify', 'Frontify — page not found'],\n  ];\n\n  // ── NOT VULNERABLE — these are EXCLUDED from detection ─────────────────────\n  // The following services are confirmed NOT vulnerable per can-i-take-over-xyz\n  // and must NOT generate findings:\n  //\n  //   AWS ELB, Acquia, Akamai, CloudFront, Desk, DreamHost, Fastly, Firebase,\n  //   Fly.io, Freshdesk, GitLab, Google Cloud Storage, Google Sites, HubSpot,\n  //   Instapage, Key CDN, Kinsta, MailChimp, Sendgrid, Squarespace, Statuspage,\n  //   Unbounce, UserVoice, WP Engine, Zendesk\n\n  // Check confirmed vulnerable services first (High confidence)\n  for (const [pattern, provider, note] of vulnerableSignatures) {\n    if (pattern.test(respBody)) {\n      const dedupeKey = `detect:hunt-subdomain-takeover:${host}`;\n\n      await sdk.findings.create({\n        title: `DETECT: Subdomain Takeover — ${provider}`,\n        description: `Host: ${host}\\nPath: ${path}\\nStatus: ${code}\\nProvider: ${provider}\\nConfidence: High\\nStatus: Vulnerable (confirmed per can-i-take-over-xyz)\\nEvidence: Response matches ${provider} unclaimed resource signature\\nNote: ${note}\\nNext step: Verify DNS CNAME target, then attempt to claim the resource on the provider.\\nSkill: ~/.claude/skills/subdomain-takeover/`,\n        reporter: 'openhunt-detect',\n        request,\n        dedupeKey: dedupeKey,\n      });\n      return;\n    }\n  }\n\n  // Check edge case services (Medium confidence)\n  for (const [pattern, provider, note] of edgeCaseSignatures) {\n    if (pattern.test(respBody)) {\n      const dedupeKey = `detect:hunt-subdomain-takeover:${host}`;\n\n      await sdk.findings.create({\n        title: `DETECT: Subdomain Takeover (Edge Case) — ${provider}`,\n        description: `Host: ${host}\\nPath: ${path}\\nStatus: ${code}\\nProvider: ${provider}\\nConfidence: Medium\\nStatus: Edge Case — takeover may or may not be possible depending on provider verification\\nEvidence: Response matches ${provider} unclaimed resource signature\\nNote: ${note}\\nNext step: Verify DNS CNAME target. Check provider-specific claim requirements — some providers now require domain verification. Confirm exploitability before reporting.\\nSkill: ~/.claude/skills/subdomain-takeover/`,\n        reporter: 'openhunt-detect',\n        request,\n        dedupeKey: dedupeKey,\n      });\n      return;\n    }\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Subdomain Takeover Indicators",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(NoSuchBucket|There isn't a GitHub Pages|No such app|herokucdn|This web app is stopped|Fastly error|Not Found - Request ID|Domain is not configured|doesn't exist)\" OR (resp.code.gte:400 AND resp.code.lte:599)",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "ba9d152c-e221-46b5-8e6a-779dddb55b97",
+  "kind": "passive",
+  "name": "Subdomain Takeover Indicators"
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Offensive Security Using Python Skill"
+  short_description: "Write and reason about Python scripts for authorized offensive security tasks"
+  default_prompt: "Use $offensive-security-using-python-skill to write an authorized Python security script or tool."

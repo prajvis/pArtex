@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects SSI and ESI directives in responses, SSI file extensions, ESI capability headers, and caching infrastructure that enables ESI attacks",
+  "id": "hunt-ssi-esi-indicators",
+  "name": "SSI / ESI Indicators",
+  "version": "1.0.0"
+}

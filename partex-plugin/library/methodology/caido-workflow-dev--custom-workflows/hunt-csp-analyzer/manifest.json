@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Analyzes Content-Security-Policy headers for weaknesses including unsafe-inline, unsafe-eval, wildcards, and missing directives",
+  "id": "hunt-csp-analyzer",
+  "name": "CSP Analyzer",
+  "version": "1.0.0"
+}

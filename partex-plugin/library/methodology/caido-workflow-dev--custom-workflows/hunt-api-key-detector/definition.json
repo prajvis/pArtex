@@ -1,0 +1,185 @@
+{
+  "description": "Detects API key patterns in responses and JS bundles including AWS, GCP, Stripe, GitHub, npm, and Slack tokens",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: API Key Detector\n * ID: hunt-api-key-detector\n * Category: Information Disclosure\n * Colour: #ef4444\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/account-takeover/\n * Community overlap: secret-sniffer, leakz\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const contentType = (lowerHeaders(response.getHeaders())['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (/^(image|audio|video|font)\\//.test(contentType)) return;\n\n  const placeholderRe = /EXAMPLE|xxxx|YOUR_|placeholder|dummy|sample|test_?key|fake|changeme|replace.?with|insert.?your|<your|ABCDEF|0{8,}|1{8,}|sk_test_|pk_test_/i;\n\n  // --- Documentation / tutorial page detection ---\n  // Skip pages that are docs, tutorials, guides, or code examples showing how to configure keys\n  const pathLower = path.toLowerCase();\n  const isDocPath = /\\/(docs?|documentation|api-?docs|guide|tutorial|getting-?started|quickstart|reference|help|support|learn|blog|changelog|faq|wiki|kb|knowledge|how-?to|example|samples?|readme|setup|install|config)/i.test(pathLower);\n  const isDocContent = contentType.includes('text/html') && (\n    /<(article|section)[^>]*class=\"[^\"]*doc/i.test(respBody.substring(0, 5000)) ||\n    /class=\"(documentation|docs|api-doc|guide|tutorial|content-body|markdown-body|readme|prose|article-content|help-content|doc-content)\"/i.test(respBody.substring(0, 5000)) ||\n    /<(pre|code)[^>]*>[\\s\\S]{0,500}(api_?key|apiKey|secret|token|password)/i.test(respBody) ||\n    /\\bcurl\\s+.*(-H|--header)\\s+.*(Authorization|Bearer|X-API-Key)/i.test(respBody) ||\n    /<title>[^<]*(Documentation|Docs|Guide|Tutorial|API Reference|Getting Started|How to|Setup|README)/i.test(respBody.substring(0, 2000))\n  );\n\n  // Count code block context: if the match is inside <pre>, <code>, or ``` it's likely an example\n  function isInsideCodeBlock(body, matchIndex) {\n    // Look backwards up to 500 chars for code block opener\n    const lookback = body.substring(Math.max(0, matchIndex - 500), matchIndex);\n    const lastPre = lookback.lastIndexOf('<pre');\n    const lastPreClose = lookback.lastIndexOf('</pre');\n    const lastCode = lookback.lastIndexOf('<code');\n    const lastCodeClose = lookback.lastIndexOf('</code');\n    const lastBacktick = lookback.lastIndexOf('```');\n    // If we're inside an unclosed <pre> or <code> tag, it's a code example\n    if (lastPre > lastPreClose) return true;\n    if (lastCode > lastCodeClose) return true;\n    // Count backtick fences — odd number means we're inside one\n    const fenceCount = (lookback.match(/```/g) || []).length;\n    if (fenceCount % 2 === 1) return true;\n    return false;\n  }\n\n  const keyPatterns = [\n    { name: 'AWS Access Key', re: /(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/ },\n    { name: 'GCP API Key', re: /AIza[0-9A-Za-z\\-_]{35}/ },\n    { name: 'Stripe Key', re: /(sk_live_|sk_test_|pk_live_|pk_test_)[0-9a-zA-Z]{24,}/ },\n    { name: 'GitHub Token', re: /(ghp_|gho_|ghu_|ghs_|ghr_)[a-zA-Z0-9]{36}/ },\n    { name: 'npm Token', re: /npm_[A-Za-z0-9]{36}/ },\n    { name: 'Slack Webhook', re: /https:\\/\\/hooks\\.slack\\.com\\/services\\/T[A-Z0-9]{8,}\\/B[A-Z0-9]{8,}\\/[a-zA-Z0-9]{24}/ },\n    { name: 'Twilio Key', re: /(SK|AC)[a-f0-9]{32}/ },\n    { name: 'SendGrid Key', re: /SG\\.[a-zA-Z0-9_-]{22}\\.[a-zA-Z0-9_-]{43}/ },\n    { name: 'Mailgun Key', re: /key-[a-zA-Z0-9]{32}/ },\n    { name: 'Private Key', re: /-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/ },\n  ];\n\n  const findings = [];\n\n  for (const { name, re } of keyPatterns) {\n    const match = re.exec(respBody);\n    if (!match) continue;\n\n    const value = match[0];\n\n    // Skip placeholders and example values\n    if (placeholderRe.test(value)) continue;\n\n    // Skip if this is a documentation/tutorial page\n    if (isDocPath || isDocContent) {\n      // On doc pages, only fire if the key looks real (not in a code block)\n      if (isInsideCodeBlock(respBody, match.index)) continue;\n      // Check surrounding context for documentation indicators\n      const ctx = respBody.substring(Math.max(0, match.index - 200), Math.min(respBody.length, match.index + value.length + 200)).toLowerCase();\n      if (/\\b(example|sample|tutorial|demo|placeholder|test|your.?key|replace|dummy|documentation|guide|copy.?paste|configure|setup|config|step \\d|instruction)\\b/.test(ctx)) continue;\n    }\n\n    // Mask: first 20 chars + ***\n    const masked = value.length > 20 ? value.substring(0, 20) + '***' : value;\n\n    findings.push({\n      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),\n      title: `DETECT: ${name} Exposed in Response`,\n      detail: `Key type: ${name}\\nValue: ${masked}\\nExtract and validate the key — test for active credentials with provider-specific enumeration`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-api-key:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Validate key with the provider API. Check for privilege escalation and lateral movement.\\nSkill: ~/.claude/skills/account-takeover/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "API Key Pattern Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "ecf03c42-cd6b-435d-a346-650e0a690ea1",
+  "kind": "passive",
+  "name": "API Key Pattern Detector"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects file upload endpoints via multipart requests, dangerous filenames, and upload response patterns",
+  "id": "hunt-file-upload-detector",
+  "name": "File Upload Endpoint Detector",
+  "version": "1.0.0"
+}

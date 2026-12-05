@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects AWS, GCP, Azure, and Firebase resource references in responses including S3 URLs, CloudFront distributions, metadata endpoints, ARNs, and storage bucket URLs",
+  "id": "hunt-cloud-resource-exposure",
+  "name": "Cloud Resource Exposure",
+  "version": "1.0.0"
+}

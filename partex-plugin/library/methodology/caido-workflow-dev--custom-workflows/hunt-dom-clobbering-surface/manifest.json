@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects DOM clobbering gadgets including clobberable id/name attributes, DOMPurify sanitizer presence, DOM global variable access patterns, postMessage+innerHTML sinks, HTML injection points, and strict-dynamic CSP bypass potential",
+  "id": "hunt-dom-clobbering-surface",
+  "name": "DOM Clobbering Surface",
+  "version": "1.0.0"
+}

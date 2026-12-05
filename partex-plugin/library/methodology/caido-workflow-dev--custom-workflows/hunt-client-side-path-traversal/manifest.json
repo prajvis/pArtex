@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects client-side path traversal including traversal sequences in request paths, SPA authenticated API calls, dynamic API path segments, and state-changing requests with auth tokens sent to traversed paths",
+  "id": "hunt-client-side-path-traversal",
+  "name": "Client-Side Path Traversal",
+  "version": "1.0.0"
+}

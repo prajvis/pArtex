@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects JWT tokens in headers and bodies, analyzes algorithm weaknesses, missing expiration, sensitive claims, key injection vectors, and known vulnerable patterns",
+  "id": "hunt-jwt-weakness-analyzer",
+  "name": "JWT Weakness Analyzer",
+  "version": "1.0.0"
+}

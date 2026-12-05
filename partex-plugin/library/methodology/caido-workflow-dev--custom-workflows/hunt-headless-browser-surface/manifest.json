@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects headless browser exploitation surface including renderer signatures, local file read via PDF generation, HTML injection in rendered output, PDF/screenshot export endpoints, link preview features, and exposed debug ports",
+  "id": "hunt-headless-browser-surface",
+  "name": "Headless Browser Surface",
+  "version": "1.0.0"
+}

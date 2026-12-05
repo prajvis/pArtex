@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects zip slip attack surface including archive upload endpoints, plugin/import features, extraction error disclosure, archive files with traversal indicators, and successful archive extraction",
+  "id": "hunt-zip-slip-surface",
+  "name": "Zip Slip Surface",
+  "version": "1.0.0"
+}

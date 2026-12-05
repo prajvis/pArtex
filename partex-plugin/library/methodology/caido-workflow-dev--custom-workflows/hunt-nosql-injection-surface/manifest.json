@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects NoSQL injection surfaces: MongoDB operator patterns in requests, NoSQL error messages in responses, and NoSQL technology fingerprints",
+  "id": "hunt-nosql-injection-surface",
+  "name": "NoSQL Injection Surface",
+  "version": "1.0.0"
+}

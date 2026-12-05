@@ -1,0 +1,185 @@
+{
+  "description": "Detects file upload endpoints via multipart requests, dangerous filenames, and upload response patterns",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: File Upload Endpoint Detector\n * ID: hunt-file-upload-detector\n * Category: File Handling\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/upload-insecure-files/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const respBody = response.getBody()?.toText() ?? '';\n  const contentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const respContentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Skip non-success responses and large bodies\n  if (code < 200 || code >= 400) return;\n  if (respBody.length > 500000) return;\n\n  const findings = [];\n\n  // --- Detection 1: Multipart file upload requests ---\n  const isMultipart = contentType.includes('multipart/form-data');\n  if (isMultipart) {\n    const filenameMatch = reqBody.match(/filename=\"([^\"]+)\"/i);\n    const uploadedFilename = filenameMatch ? filenameMatch[1] : '';\n\n    // Check for dangerous extensions in uploaded filename\n    const dangerousExts = /\\.(php[0-9]?|phtml|phar|pht|asp|aspx|ashx|asmx|cer|config|jsp|jspx|do|py|rb|pl|cgi|sh|bat|exe|dll|msi|war|jar)$/i;\n    const hasNullByte = /%00|\\\\u0000|\\x00/.test(uploadedFilename);\n    const hasTraversal = /(\\.\\.[\\/\\\\]|%2e%2e(%2f|%5c)|%252e)/i.test(uploadedFilename);\n    const hasDoubleExt = /\\.\\w+\\.\\w+$/.test(uploadedFilename) && dangerousExts.test(uploadedFilename);\n    const hasSemicolon = /\\.\\w+;/.test(uploadedFilename); // IIS semicolon trick\n    const hasHtaccess = /^\\.htaccess$|^web\\.config$/i.test(uploadedFilename);\n\n    let severity = 'Medium';\n    let detail = `Multipart upload detected. Filename: ${uploadedFilename || '(empty)'}`;\n\n    if (hasNullByte) {\n      severity = 'High';\n      detail += '\\nNull byte in filename — possible extension bypass';\n    }\n    if (hasTraversal) {\n      severity = 'High';\n      detail += '\\nPath traversal in filename — possible write to arbitrary path';\n    }\n    if (hasDoubleExt) {\n      severity = 'High';\n      detail += '\\nDangerous double extension — possible execution bypass';\n    }\n    if (hasSemicolon) {\n      severity = 'High';\n      detail += '\\nSemicolon in filename — possible IIS parsing trick';\n    }\n    if (hasHtaccess) {\n      severity = 'High';\n      detail += '\\n.htaccess/web.config upload — possible server config override';\n    }\n    if (dangerousExts.test(uploadedFilename) && !hasDoubleExt) {\n      severity = 'High';\n      detail += `\\nDangerous executable extension uploaded: ${uploadedFilename}`;\n    }\n\n    findings.push({\n      title: 'DETECT: File Upload Endpoint',\n      detail: detail,\n      confidence: severity,\n    });\n  }\n\n  // --- Detection 1b: PUT-based file upload ---\n  if (method === 'PUT' && !isMultipart && code >= 200 && code < 300) {\n    const dangerousExts = /\\.(php[0-9]?|phtml|phar|pht|asp|aspx|ashx|asmx|cer|config|jsp|jspx|do|py|rb|pl|cgi|sh|bat|exe|dll|msi|war|jar)$/i;\n    if (dangerousExts.test(path)) {\n      findings.push({\n        title: 'DETECT: PUT-Based File Upload (Dangerous Extension)',\n        detail: `PUT request to ${path} returned ${code}\\nDangerous file extension in path — WebDAV/REST file upload surface\\nTest: upload web shell via PUT and verify execution`,\n        confidence: 'High',\n      });\n    } else if (/\\/(uploads?|files?|media|content|static|assets)\\//i.test(path)) {\n      findings.push({\n        title: 'DETECT: PUT-Based File Upload',\n        detail: `PUT request to upload path ${path} returned ${code}\\nDirect file upload via PUT method — test for unrestricted file type upload`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 2: Upload response patterns ---\n  if (respContentType.includes('application/json') && (method === 'POST' || method === 'PUT')) {\n    const uploadResponsePatterns = [\n      /\"url\"\\s*:\\s*\"[^\"]*\\.(php|aspx|jsp|phtml|phar)\"/i,\n      /\"path\"\\s*:\\s*\"(\\/[\\w.-]+)+\\/[^\"]*\\.(php|aspx|jsp)\"/i,\n      /\"filename\"\\s*:\\s*\"[^\"]+\"/,\n      /\"uploaded\"\\s*:\\s*(true|1)/i,\n      /\"file_url\"\\s*:\\s*\"/i,\n      /\"download_url\"\\s*:\\s*\"/i,\n    ];\n\n    const matchedPatterns = [];\n    for (const pat of uploadResponsePatterns) {\n      const m = respBody.match(pat);\n      if (m) matchedPatterns.push(m[0].substring(0, 80));\n    }\n\n    // Check for path disclosure in upload response\n    const pathDisclosure = respBody.match(/\"path\"\\s*:\\s*\"(\\/[^\"]{5,})\"/);\n    if (pathDisclosure) {\n      matchedPatterns.push(`Path disclosed: ${pathDisclosure[1].substring(0, 60)}`);\n    }\n\n    if (matchedPatterns.length > 0 && !isMultipart) {\n      findings.push({\n        title: 'DETECT: Upload Response Pattern',\n        detail: `Upload response indicators in JSON:\\n${matchedPatterns.join('\\n')}`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 3: Content-Type echo (server reflects client Content-Type) ---\n  if (isMultipart) {\n    const filenameMatch = reqBody.match(/Content-Type:\\s*([^\\r\\n]+)/i);\n    if (filenameMatch) {\n      const clientMime = filenameMatch[1].trim().toLowerCase();\n      if (respContentType === clientMime && (clientMime.includes('text/html') || clientMime.includes('image/svg'))) {\n        findings.push({\n          title: 'DETECT: Upload Content-Type Echo',\n          detail: `Server echoes client Content-Type: ${clientMime}\\nMay allow XSS via uploaded file serving`,\n          confidence: 'High',\n        });\n      }\n    }\n  }\n\n  // --- Detection 4: Missing Content-Disposition on file serving ---\n  const fileServingPaths = /\\/(uploads?|files?|media|attachments?|assets|static|content|images?|documents?)\\//i;\n  if (fileServingPaths.test(path) && method === 'GET' && code === 200) {\n    const contentDisposition = respHeaders['content-disposition']?.[0] ?? '';\n    if (!contentDisposition.includes('attachment') && (respContentType.includes('text/html') || respContentType.includes('image/svg'))) {\n      findings.push({\n        title: 'DETECT: Inline File Serving (XSS Risk)',\n        detail: `File served inline without Content-Disposition: attachment\\nContent-Type: ${respContentType}\\nMay allow stored XSS via uploaded HTML/SVG`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 5: Two-step upload flow indicators ---\n  if (method === 'GET' || method === 'OPTIONS') {\n    const query = request.getQuery() ?? '';\n    const twoStepParams = /[?&](name|filename|contentType|mime|type)=/i;\n    if (twoStepParams.test('?' + query)) {\n      findings.push({\n        title: 'DETECT: Two-Step Upload Initialization',\n        detail: `GET/OPTIONS request with upload initialization params: ${query.substring(0, 100)}\\nMay indicate pre-signed URL or two-step upload flow`,\n        confidence: 'Low',\n      });\n    }\n  }\n\n  // --- Detection 6: Archive upload (zip slip surface) ---\n  if (isMultipart) {\n    const archiveExts = /filename=\"[^\"]*\\.(zip|tar|tar\\.gz|tgz|jar|war|7z|rar|cpio|apk)\"/i;\n    if (archiveExts.test(reqBody)) {\n      findings.push({\n        title: 'DETECT: Archive Upload (Zip Slip Surface)',\n        detail: `Archive file uploaded — potential zip slip / symlink traversal surface\\nTest with crafted archive containing ../entries`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection 7: Image processor disclosure in errors ---\n  if (code >= 400 || respBody.length < 5000) {\n    const processorPatterns = [\n      { re: /ImageMagick|Magick|GraphicsMagick/i, name: 'ImageMagick' },\n      { re: /exiftool/i, name: 'ExifTool' },\n      { re: /Ghostscript/i, name: 'Ghostscript' },\n      { re: /FFmpeg/i, name: 'FFmpeg' },\n      { re: /LibreOffice|unoconv/i, name: 'LibreOffice' },\n      { re: /imagecreatefrom|PHP-GD|imagepng|imagejpeg/i, name: 'PHP-GD' },\n      { re: /Batik|batik-rasterizer/i, name: 'Apache Batik' },\n      { re: /wkhtmltopdf|pdfkit|htmldoc/i, name: 'HTML-to-PDF converter' },\n    ];\n\n    for (const { re, name } of processorPatterns) {\n      if (re.test(respBody)) {\n        findings.push({\n          title: `DETECT: Image/Doc Processor Disclosed (${name})`,\n          detail: `${name} detected in response body\\nTest for processor-specific exploits (SSRF, RCE, LFI)`,\n          confidence: 'Medium',\n        });\n        break; // One processor finding per response is enough\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-file-upload-detector:${host}:${path}:${f.title.replace(/[^a-zA-Z]/g, '').substring(0, 30)}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test upload validation bypass, extension filtering, path traversal in filename\\nSkill: ~/.claude/skills/upload-insecure-files/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "File Upload Endpoint Detector",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)content-type: multipart/form-data\" OR req.raw.regex:\"(?i)content-type: multipart/form-data\" OR resp.raw.cont:\"text/html\" OR req.method.eq:\"PUT\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "kind": "passive",
+  "name": "File Upload Endpoint Detector"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects interesting HTTP response code anomalies: bypassable 403s, missing WWW-Authenticate on 401s, non-empty redirect bodies, 500 errors on non-error paths, and 405 Method Not Allowed surface",
+  "id": "hunt-response-code-patterns",
+  "name": "Interesting Response Code Patterns",
+  "version": "1.0.0"
+}

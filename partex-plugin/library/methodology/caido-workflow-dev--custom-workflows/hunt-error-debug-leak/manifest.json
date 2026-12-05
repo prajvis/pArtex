@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects framework debug modes, environment variable dumps, and verbose error messages exposing internal paths",
+  "id": "hunt-error-debug-leak",
+  "name": "Error/Debug Leak Analyzer",
+  "version": "1.0.0"
+}

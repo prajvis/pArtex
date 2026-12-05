@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects auth, password reset, and OTP endpoints lacking rate limiting headers or 429 responses",
+  "id": "hunt-rate-limit-absence",
+  "name": "Rate Limiting Absence Detector",
+  "version": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects MFA/OTP endpoints, brute-force surface, leaked OTP values, missing rate limits, and platform-specific MFA flows",
+  "id": "hunt-mfa-otp-surface-mapper",
+  "name": "MFA / OTP Surface Mapper",
+  "version": "1.0.0"
+}

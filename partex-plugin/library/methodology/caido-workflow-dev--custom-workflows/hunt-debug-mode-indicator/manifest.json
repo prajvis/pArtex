@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects debug and development mode indicators: Symfony profiler tokens, Django DEBUG, PHP debug bars, Spring Boot Actuator, Werkzeug debugger, and other framework debug signals",
+  "id": "hunt-debug-mode-indicator",
+  "name": "Debug / Development Mode Indicator",
+  "version": "1.0.0"
+}

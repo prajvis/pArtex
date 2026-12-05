@@ -1,0 +1,185 @@
+{
+  "description": "Analyzes Content-Security-Policy headers for weaknesses including unsafe-inline, unsafe-eval, wildcards, and missing directives",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: CSP Analyzer\n * ID: hunt-csp-analyzer\n * Category: XSS & Client-Side\n * Colour: #f59e0b\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/csp-bypass/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Only text/html responses\n  if (!contentType.includes('text/html')) return;\n  if (code < 200 || code >= 300) return;\n\n  const dedupeKey = `detect:hunt-csp-analyzer:${host}`;\n\n  const cspHeader = respHeaders['content-security-policy']?.[0] ?? '';\n  const respBody = response.getBody()?.toText() ?? '';\n\n  // Determine CSP value — check header first, then meta tag\n  let cspValue = cspHeader;\n  let cspSource = 'header';\n\n  // Check CSP in meta tags if no header CSP (SPAs often set CSP via meta tags)\n  if (!cspValue && respBody) {\n    const metaMatch = respBody.match(/<meta\\s+http-equiv\\s*=\\s*[\"']Content-Security-Policy[\"']\\s+content\\s*=\\s*[\"']([^\"']+)[\"']/i);\n    if (metaMatch) {\n      cspValue = metaMatch[1];\n      cspSource = 'meta-tag';\n    }\n  }\n\n  // Case 1: No CSP at all — only flag if page has dynamic content\n  if (!cspValue) {\n    const hasDynamicContent = /<script[\\s>]/i.test(respBody) || /<form[\\s>]/i.test(respBody) || /<iframe[\\s>]/i.test(respBody);\n    if (!hasDynamicContent) return;\n\n    await sdk.findings.create({\n      title: 'DETECT: Missing Content-Security-Policy',\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: Medium\\nNo Content-Security-Policy header or meta tag found on HTML response. The application has no CSP-based XSS mitigation.\\nNext step: Implement a Content-Security-Policy header. Start with report-only mode to avoid breaking functionality.\\nSkill: ~/.claude/skills/csp-bypass/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n    return;\n  }\n\n  // Case 2: CSP present — analyze for weaknesses\n  const issues = [];\n  const directives = {};\n\n  for (const part of cspValue.split(';')) {\n    const trimmed = part.trim();\n    if (!trimmed) continue;\n    const tokens = trimmed.split(/\\s+/);\n    const name = tokens[0].toLowerCase();\n    directives[name] = tokens.slice(1).map(t => t.toLowerCase());\n  }\n\n  const scriptSrc = directives['script-src'] ?? null;\n  const defaultSrc = directives['default-src'] ?? null;\n  const effectiveScriptSrc = scriptSrc ?? defaultSrc;\n\n  // 1. Missing script-src (and no default-src fallback)\n  if (!effectiveScriptSrc) {\n    issues.push(\"No 'script-src' or 'default-src' directive — scripts unrestricted\");\n  }\n\n  if (effectiveScriptSrc) {\n    // 2. unsafe-inline\n    if (effectiveScriptSrc.includes(\"'unsafe-inline'\")) {\n      issues.push(\"'unsafe-inline' in script-src — inline scripts allowed, XSS trivial\");\n    }\n\n    // 3. unsafe-eval\n    if (effectiveScriptSrc.includes(\"'unsafe-eval'\")) {\n      issues.push(\"'unsafe-eval' in script-src — eval() and similar APIs allowed\");\n    }\n\n    // 4. Wildcard in script-src or default-src\n    if (effectiveScriptSrc.includes('*')) {\n      issues.push(\"Wildcard '*' in script-src — scripts loadable from any origin\");\n    }\n\n    // 5. data: in script-src\n    if (effectiveScriptSrc.includes('data:')) {\n      issues.push(\"'data:' in script-src — allows script injection via data URIs\");\n    }\n\n    // 6. nonce-only without strict-dynamic\n    const hasNonce = effectiveScriptSrc.some(v => v.startsWith(\"'nonce-\"));\n    const hasStrictDynamic = effectiveScriptSrc.includes(\"'strict-dynamic'\");\n    if (hasNonce && !hasStrictDynamic) {\n      issues.push(\"Nonce-based CSP without 'strict-dynamic' — propagated scripts not covered\");\n    }\n  }\n\n  // Check default-src for wildcard independently if script-src exists\n  if (scriptSrc && defaultSrc && defaultSrc.includes('*')) {\n    issues.push(\"Wildcard '*' in default-src — broad fallback for unspecified directives\");\n  }\n\n  // 7. object-src 'none' absence\n  const objectSrc = directives['object-src'] ?? null;\n  if (!objectSrc || !objectSrc.includes(\"'none'\")) {\n    issues.push(\"'object-src' not set to 'none' — plugin-based XSS possible (Flash, Java)\");\n  }\n\n  // 8. base-uri absence\n  if (!directives['base-uri']) {\n    issues.push(\"'base-uri' directive missing — base tag injection can hijack relative URLs\");\n  }\n\n  if (issues.length === 0) return;\n\n  await sdk.findings.create({\n    title: `DETECT: CSP Weaknesses (${issues.length} issue${issues.length > 1 ? 's' : ''})`,\n    description: `Host: ${host}\\nPath: ${path}\\nConfidence: Medium\\nCSP (source: ${cspSource}) present but contains weaknesses:\\n${issues.map(i => '- ' + i).join('\\n')}\\nRaw CSP: ${cspValue}\\nNext step: Review and tighten the CSP. Remove unsafe-inline/unsafe-eval, restrict script-src origins, add object-src 'none' and base-uri 'self'.\\nSkill: ~/.claude/skills/csp-bypass/`,\n    reporter: 'openhunt-detect',\n    request,\n    dedupeKey: dedupeKey,\n  });\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "CSP Analyzer",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.cont:\"text/html\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "e2a8f4c1-7d36-4b92-a5e0-9c1b3d8f6e24",
+  "kind": "passive",
+  "name": "CSP Analyzer"
+}

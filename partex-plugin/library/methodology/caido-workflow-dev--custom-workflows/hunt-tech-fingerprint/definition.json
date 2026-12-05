@@ -1,0 +1,185 @@
+{
+  "description": "Identifies server technologies via headers, framework-specific cookies, error page templates, and meta generators",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Technology Fingerprint\n * ID: hunt-tech-fingerprint\n * Category: Information Disclosure\n * Colour: #22c55e\n * Dedup: per-host\n * Skill refs: ~/.claude/skills/sql-injection/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const respHeaders = lowerHeaders(response.getHeaders());\n  const body = response.getBody()?.toText() ?? '';\n\n  const techs = [];\n\n  // --- Server header ---\n  const server = respHeaders['server']?.[0] ?? '';\n  const serverMap = [\n    'Apache', 'nginx', 'IIS', 'Tomcat', 'Jetty', 'WildFly',\n    'Kestrel', 'Caddy', 'Gunicorn', 'uWSGI', 'Werkzeug', 'WEBrick',\n  ];\n  for (const s of serverMap) {\n    if (server.toLowerCase().includes(s.toLowerCase())) {\n      techs.push({\n        tech: `Server: ${s}`,\n        slug: `server-${s.toLowerCase()}`,\n        detail: `Server header: ${server}`,\n      });\n    }\n  }\n\n  // --- X-Powered-By ---\n  const poweredBy = respHeaders['x-powered-by']?.[0] ?? '';\n  const poweredByMap = [\n    'PHP', 'Express', 'ASP.NET', 'Laravel', 'Django', 'Flask', 'Spring', 'Next.js',\n  ];\n  for (const p of poweredByMap) {\n    if (poweredBy.toLowerCase().includes(p.toLowerCase())) {\n      techs.push({\n        tech: `X-Powered-By: ${p}`,\n        slug: `powered-${p.toLowerCase().replace(/[^a-z0-9]/g, '')}`,\n        detail: `X-Powered-By: ${poweredBy}`,\n      });\n    }\n  }\n\n  // --- X-AspNet-Version / X-AspNetMvc-Version ---\n  const aspnetVer = respHeaders['x-aspnet-version']?.[0];\n  if (aspnetVer) {\n    techs.push({\n      tech: `ASP.NET ${aspnetVer}`,\n      slug: 'aspnet-version',\n      detail: `X-AspNet-Version: ${aspnetVer}`,\n    });\n  }\n  const mvcVer = respHeaders['x-aspnetmvc-version']?.[0];\n  if (mvcVer) {\n    techs.push({\n      tech: `ASP.NET MVC ${mvcVer}`,\n      slug: 'aspnetmvc-version',\n      detail: `X-AspNetMvc-Version: ${mvcVer}`,\n    });\n  }\n\n  // --- X-Generator ---\n  const generator = respHeaders['x-generator']?.[0] ?? '';\n  const generatorMap = ['WordPress', 'Drupal', 'Joomla', 'Ghost', 'Hugo', 'Jekyll'];\n  for (const g of generatorMap) {\n    if (generator.toLowerCase().includes(g.toLowerCase())) {\n      techs.push({\n        tech: `Generator: ${g}`,\n        slug: `gen-${g.toLowerCase()}`,\n        detail: `X-Generator: ${generator}`,\n      });\n    }\n  }\n\n  // --- Framework cookies ---\n  const setCookies = respHeaders['set-cookie'] ?? [];\n  const cookieJoined = setCookies.join(' ').toLowerCase();\n  const cookieMap = [\n    ['phpsessid', 'PHP'],\n    ['jsessionid', 'Java'],\n    ['asp.net_sessionid', 'ASP.NET'],\n    ['rack.session', 'Ruby'],\n    ['connect.sid', 'Express'],\n    ['laravel_session', 'Laravel'],\n    ['csrftoken', 'Django'],\n    ['_rails_session', 'Rails'],\n  ];\n  for (const [cookie, tech] of cookieMap) {\n    if (cookieJoined.includes(cookie)) {\n      techs.push({\n        tech: `Cookie: ${tech}`,\n        slug: `cookie-${tech.toLowerCase().replace(/[^a-z0-9]/g, '')}`,\n        detail: `Set-Cookie contains \"${cookie}\" indicating ${tech}`,\n      });\n    }\n  }\n\n  // --- HTML meta generator ---\n  const metaMatch = body.match(/<meta\\s+name=[\"']generator[\"']\\s+content=[\"']([^\"']+)[\"']/i);\n  if (metaMatch) {\n    const metaGen = metaMatch[1];\n    techs.push({\n      tech: `Meta Generator: ${metaGen}`,\n      slug: `meta-${metaGen.toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 20)}`,\n      detail: `<meta name=\"generator\" content=\"${metaGen}\">`,\n    });\n  }\n\n  // --- GraphQL ---\n  if (body.includes('<title>GraphiQL</title>') || body.includes('GraphQL Playground')) {\n    techs.push({\n      tech: 'GraphQL IDE',\n      slug: 'graphql-ide',\n      detail: body.includes('GraphiQL') ? 'GraphiQL interface detected' : 'GraphQL Playground detected',\n    });\n  }\n\n  // --- Create findings (one per technology, dedup per host) ---\n  for (const t of techs) {\n    const dedupeKey = `detect:hunt-tech-fingerprint:${host}:${t.slug}`;\n\n    await sdk.findings.create({\n      title: `DETECT: Technology Identified — ${t.tech}`,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: Medium\\n${t.detail}\\nTechnology fingerprinting enables targeted CVE exploitation and attack surface mapping\\nNext step: Cross-reference detected version with known CVEs. Use technology-specific testing techniques.\\nSkill: ~/.claude/skills/sql-injection/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Technology Fingerprinting",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.regex:\"(?i)(server:|x-powered-by:|x-aspnet-version:|x-generator:|x-drupal|x-wordpress)\" OR resp.raw.cont:\"text/html\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "9ec62181-45ef-4def-9070-afa2bc7f489a",
+  "kind": "passive",
+  "name": "Technology Fingerprinting"
+}

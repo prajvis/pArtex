@@ -1,0 +1,185 @@
+{
+  "description": "Detects framework debug modes, environment variable dumps, and verbose error messages exposing internal paths",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Error & Debug Information Leak\n * ID: hunt-error-debug-leak\n * Category: Information Disclosure\n * Colour: #f97316\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/directory-traversal/\n * Community overlap: none\n * Note: SQL error detection removed — covered by hunt-sql-error-detector\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const contentType = (lowerHeaders(response.getHeaders())['content-type']?.[0] ?? '').toLowerCase();\n  const respBody = response.getBody()?.toText() ?? '';\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  // Skip binary content types\n  if (/^(image|audio|video|font)\\//.test(contentType)) return;\n\n  const findings = [];\n\n  // --- Detection 1: framework-debug ---\n  const frameworkPatterns = [\n    { re: /Using the URLconf defined in/i, name: 'Django debug page' },\n    { re: /ActionController::RoutingError/i, name: 'Rails routing error' },\n    { re: /ActiveRecord::/i, name: 'Rails ActiveRecord error' },\n    { re: /Werkzeug Debugger/i, name: 'Werkzeug debugger' },\n    { re: /Whoops.*error/i, name: 'Laravel Whoops error page' },\n    { re: /Whitelabel Error Page/i, name: 'Spring Whitelabel error page' },\n  ];\n  for (const { re, name } of frameworkPatterns) {\n    const match = re.exec(respBody);\n    if (match) {\n      const evidence = respBody.substring(match.index, match.index + 200);\n      findings.push({\n        slug: 'framework-debug',\n        title: 'DETECT: Framework Debug Page Exposed',\n        detail: `Framework: ${name}\\nEvidence: ${evidence}`,\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection 2: env-dump ---\n  const envTokens = [\n    'DATABASE_URL=', 'SECRET_KEY=', 'API_KEY=', 'AWS_ACCESS_KEY_ID=',\n    'REDIS_URL=', 'SMTP_', 'DB_PASSWORD=', 'APP_SECRET=',\n  ];\n  const envHits = envTokens.filter(t => respBody.includes(t));\n  if (envHits.length >= 3) {\n    findings.push({\n      slug: 'env-dump',\n      title: 'DETECT: Environment Variable Dump in Response',\n      detail: `Found ${envHits.length} env tokens: ${envHits.join(', ')}\\nResponse contains a likely .env or config dump`,\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection 3: internal-path ---\n  const pathPatterns = [\n    /\\/var\\/www\\/\\w+/,\n    /\\/home\\/\\w+\\//,\n    /C:\\\\(Users|inetpub)\\\\/i,\n  ];\n  for (const re of pathPatterns) {\n    const match = re.exec(respBody);\n    if (match) {\n      // Check for nearby line numbers (within 50 chars)\n      const vicinity = respBody.substring(Math.max(0, match.index - 50), match.index + match[0].length + 50);\n      if (/line\\s+\\d+|:\\d+:\\d+|on line|\\.php:\\d+|\\.py:\\d+|\\.js:\\d+|\\.java:\\d+|\\.rb:\\d+/i.test(vicinity)) {\n        const evidence = vicinity.substring(0, 200);\n        findings.push({\n          slug: 'internal-path',\n          title: 'DETECT: Internal File Path Leaked in Error',\n          detail: `Path pattern: ${re.source}\\nEvidence: ${evidence}`,\n          confidence: 'Medium',\n        });\n        break;\n      }\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const dedupeKey = `detect:hunt-error-debug-leak:${host}:${path}:${f.slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Exploit exposed debug pages for RCE, extract credentials from env dumps, or map internal paths for LFI/path traversal.`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Error/Debug Leak Analyzer",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.raw.ncont:\"content-type: image/\" AND resp.raw.ncont:\"content-type: audio/\" AND resp.raw.ncont:\"content-type: video/\" AND resp.raw.ncont:\"content-type: font/\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "cfc7eb91-4f0f-4713-be6e-f7fe449bb81b",
+  "kind": "passive",
+  "name": "Error/Debug Leak Analyzer"
+}

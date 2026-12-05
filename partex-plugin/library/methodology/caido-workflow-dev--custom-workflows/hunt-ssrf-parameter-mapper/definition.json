@@ -1,0 +1,185 @@
+{
+  "description": "Detects URL-accepting parameters in query strings and POST bodies that may be exploitable for SSRF",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: SSRF Parameter Mapper\n * ID: hunt-ssrf-parameter-mapper\n * Category: SSRF & Request Manipulation\n * Colour: #f59e0b\n * Dedup: per-host + param name\n * Skill refs: ~/.claude/skills/server-side-request-forgery/\n * Community overlap: gap-sus-params (complements — gap-sus-params flags known SSRF param names; this detects when parameter VALUES look like URLs regardless of param name)\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const method = request.getMethod();\n  const path = request.getPath();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const contentType = (reqHeaders['content-type']?.[0] ?? '').toLowerCase();\n\n  // Known SSRF/URL-accepting parameter names\n  const ssrfParamNames = new Set([\n    'url', 'uri', 'path', 'dest', 'destination', 'redirect', 'return',\n    'returnto', 'return_url', 'callback', 'fetch', 'load', 'file', 'open',\n    'src', 'source', 'feed', 'webhook', 'endpoint', 'target', 'proxy',\n    'forward', 'host', 'site', 'domain', 'img', 'image_url', 'next',\n    'continue', 'go', 'link'\n  ]);\n\n  // URL-like value patterns\n  const urlValuePattern = /^(https?:\\/\\/|\\/\\/|ftp:\\/\\/)/i;\n  const domainLikePattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z]{2,})+/i;\n\n  const findings = [];\n\n  const checkParam = (name, value, location) => {\n    if (!name || !value) return;\n    const nameLower = name.toLowerCase();\n    const hasUrlValue = urlValuePattern.test(value) || domainLikePattern.test(value);\n    const hasSSRFName = ssrfParamNames.has(nameLower);\n\n    if (!hasUrlValue && !hasSSRFName) return;\n\n    let confidence = 'Low';\n    let detail = '';\n\n    if (hasSSRFName && hasUrlValue) {\n      confidence = 'High';\n      detail = `Parameter \"${name}\" has SSRF-associated name AND URL-like value: ${value.substring(0, 200)}`;\n    } else if (hasUrlValue) {\n      confidence = 'Medium';\n      detail = `Parameter \"${name}\" has URL-like value regardless of name: ${value.substring(0, 200)}`;\n    } else {\n      // hasSSRFName only — gap-sus-params already covers this, skip\n      return;\n    }\n\n    findings.push({\n      title: `DETECT: SSRF Parameter (${name})`,\n      detail: `Location: ${location}\\n${detail}`,\n      confidence: confidence,\n      paramName: nameLower,\n    });\n  };\n\n  // --- Scan query parameters ---\n  try {\n    const params = new URLSearchParams(query);\n    for (const [name, value] of params.entries()) {\n      checkParam(name, value, 'query');\n    }\n  } catch (_) {}\n\n  // --- Scan POST body (form-urlencoded) ---\n  if (contentType.includes('application/x-www-form-urlencoded')) {\n    try {\n      const bodyText = request.getBody()?.toText() ?? '';\n      if (bodyText) {\n        const params = new URLSearchParams(bodyText);\n        for (const [name, value] of params.entries()) {\n          checkParam(name, value, 'body.form');\n        }\n      }\n    } catch (_) {}\n  }\n\n  // --- Scan POST body (JSON) ---\n  if (contentType.includes('application/json')) {\n    try {\n      const bodyText = request.getBody()?.toText() ?? '';\n      if (bodyText) {\n        const json = JSON.parse(bodyText);\n        const scanObj = (obj, prefix) => {\n          if (!obj || typeof obj !== 'object') return;\n          for (const [key, val] of Object.entries(obj)) {\n            if (typeof val === 'string') {\n              checkParam(key, val, `body.json${prefix ? '.' + prefix : ''}`);\n            } else if (typeof val === 'object' && val !== null && !Array.isArray(val)) {\n              scanObj(val, prefix ? prefix + '.' + key : key);\n            }\n          }\n        };\n        scanObj(json, '');\n      }\n    } catch (_) {}\n  }\n\n  // --- Create findings (dedup per-host + param name) ---\n  const seen = new Set();\n  for (const f of findings) {\n    if (seen.has(f.paramName)) continue;\n    seen.add(f.paramName);\n\n    const dedupeKey = `detect:hunt-ssrf-param:${host}:${f.paramName}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nMethod: ${method}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test with out-of-band interaction (e.g., Burp Collaborator, interactsh) to confirm SSRF\\nSkill: ~/.claude/skills/server-side-request-forgery/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "SSRF Parameter Mapper",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.raw.regex:\"(?i)(url|uri|dest|redirect|callback|fetch|load|file|src|source|feed|webhook|endpoint|target|proxy|forward|host|site|domain|img|image_url|next|continue|link)=\" OR req.raw.regex:\"(?i)https?://\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "843fc303-7d2c-42fb-8dff-58b3a9c5a305",
+  "kind": "passive",
+  "name": "SSRF Parameter Mapper"
+}

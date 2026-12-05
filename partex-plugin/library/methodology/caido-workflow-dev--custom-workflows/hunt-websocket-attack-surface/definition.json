@@ -1,0 +1,185 @@
+{
+  "description": "Detects WebSocket upgrade endpoints, protocols, compression, authentication gaps, ACAO misconfiguration, SameSite cookie issues, and CSWSH vectors",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: WebSocket Attack Surface\n * ID: hunt-websocket-attack-surface\n * Category: Cloud & Infrastructure\n * Colour: #3b82f6\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/websocket-exploitation/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const code = response.getCode();\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  const findings = [];\n\n  // --- Detection 1: WebSocket upgrade response (101 Switching Protocols) ---\n  const upgradeReq = (reqHeaders['upgrade']?.[0] ?? '').toLowerCase();\n  const connectionReq = (reqHeaders['connection']?.[0] ?? '').toLowerCase();\n  const isWSUpgrade = upgradeReq === 'websocket' && connectionReq.includes('upgrade');\n\n  if (code === 101 || isWSUpgrade) {\n    const wsAccept = respHeaders['sec-websocket-accept']?.[0];\n    const wsProtocol = respHeaders['sec-websocket-protocol']?.[0] ?? 'none';\n    const wsExtensions = respHeaders['sec-websocket-extensions']?.[0] ?? 'none';\n    const acao = respHeaders['access-control-allow-origin']?.[0] ?? '';\n\n    // Check for authentication on the upgrade request\n    const hasAuth = !!(\n      reqHeaders['authorization']?.[0] ||\n      reqHeaders['cookie']?.[0]?.match(/session|auth|token|sid|jwt|csrf|xsrf/i)\n    );\n\n    // Check for Origin header (CSWSH protection)\n    const originHeader = reqHeaders['origin']?.[0];\n    const hasOrigin = !!originHeader;\n\n    // Enumerate session/auth cookies sent with the upgrade\n    const cookieHeader = reqHeaders['cookie']?.[0] ?? '';\n    const sessionCookies = [];\n    if (cookieHeader) {\n      const cookiePairs = cookieHeader.split(/;\\s*/);\n      for (const pair of cookiePairs) {\n        const name = pair.split('=')[0]?.trim().toLowerCase() ?? '';\n        if (name.match(/session|auth|token|sid|jwt|csrf|xsrf/i)) {\n          sessionCookies.push(pair.split('=')[0]?.trim());\n        }\n      }\n    }\n\n    // Check Set-Cookie in response for SameSite attributes\n    const setCookies = respHeaders['set-cookie'] ?? [];\n    const cookiesWithoutSameSite = [];\n    for (const sc of setCookies) {\n      const cookieName = sc.split('=')[0]?.trim() ?? '';\n      if (!sc.toLowerCase().includes('samesite')) {\n        cookiesWithoutSameSite.push(cookieName);\n      }\n    }\n\n    const issues = [];\n    if (!hasAuth) {\n      issues.push('No authentication headers on WebSocket upgrade — endpoint may accept unauthenticated connections');\n    }\n\n    // If the server accepted without checking Origin, it's a CSWSH vector\n    if (!hasOrigin) {\n      issues.push('No Origin header on upgrade request — cannot determine if server validates origin');\n    }\n\n    // ACAO checks for origin validation weakness\n    if (acao === '*') {\n      issues.push('Access-Control-Allow-Origin: * — no origin restriction on WebSocket upgrade');\n    } else if (!acao && code === 101) {\n      issues.push('No Access-Control-Allow-Origin header on 101 response — origin validation may be absent');\n    }\n\n    if (wsExtensions.includes('permessage-deflate')) {\n      issues.push('permessage-deflate enabled — potential for compression side-channel attacks');\n    }\n\n    if (sessionCookies.length > 0) {\n      issues.push(`Auth cookies sent with upgrade: ${sessionCookies.join(', ')} — if SameSite is not set, CSWSH may be possible`);\n    }\n\n    if (cookiesWithoutSameSite.length > 0) {\n      issues.push(`Set-Cookie without SameSite attribute: ${cookiesWithoutSameSite.join(', ')}`);\n    }\n\n    findings.push({\n      title: 'DETECT: WebSocket Endpoint',\n      detail: `WebSocket upgrade: ${code === 101 ? 'Successful (101)' : `Attempted (${code})`}\\nProtocol: ${wsProtocol}\\nExtensions: ${wsExtensions}\\nAuth present: ${hasAuth ? 'Yes' : 'No'}\\nOrigin: ${originHeader ?? 'absent'}\\nACAO: ${acao || 'absent'}\\n${issues.length > 0 ? 'Issues:\\n' + issues.map(i => '- ' + i).join('\\n') : 'No immediate issues detected'}`,\n      confidence: issues.length > 0 ? 'Medium' : 'Low',\n    });\n  }\n\n  // --- Detection 2: WebSocket URLs in JavaScript responses ---\n  const contentType = (respHeaders['content-type']?.[0] ?? '').toLowerCase();\n  const isJS = contentType.includes('javascript') || contentType.includes('ecmascript');\n  if (isJS) {\n    const respBody = response.getBody()?.toText() ?? '';\n    if ((response.getBody()?.length ?? 0) > 500000) return;\n\n    // Look for WebSocket connection URLs in JS\n    const wsUrlMatch = respBody.match(/new\\s+WebSocket\\s*\\(\\s*[\"'`](wss?:\\/\\/[^\"'`]+)[\"'`]/i)\n      || respBody.match(/[\"'`](wss?:\\/\\/[^\"'`\\s]{5,})[\"'`]/i);\n\n    if (wsUrlMatch) {\n      findings.push({\n        title: 'DETECT: WebSocket URL in JavaScript',\n        detail: `WebSocket URL: ${wsUrlMatch[1].substring(0, 200)}\\nFound in JS bundle at ${path}\\nTest the WebSocket endpoint for: CSWSH, injection, authentication bypass`,\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = `detect:hunt-websocket:${host}:${path}:${slug}`;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: `Host: ${host}\\nPath: ${path}\\nConfidence: ${f.confidence}\\n${f.detail}\\nNext step: Test CSWSH by connecting from a cross-origin page. Test for injection in WebSocket messages. Check if authentication can be bypassed on upgrade.\\nSkill: ~/.claude/skills/websocket-exploitation/`,\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "WebSocket Attack Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "resp.code.eq:101 OR req.raw.regex:\"(?i)upgrade: websocket\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "268ea9b7-cf60-46bd-b237-22f3dcc0eec2",
+  "kind": "passive",
+  "name": "WebSocket Attack Surface"
+}

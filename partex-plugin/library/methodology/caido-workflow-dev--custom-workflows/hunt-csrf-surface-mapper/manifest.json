@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects state-changing requests (POST/PUT/PATCH/DELETE) missing CSRF tokens, especially when session cookies lack SameSite protection",
+  "id": "hunt-csrf-surface-mapper",
+  "name": "CSRF Surface Mapper",
+  "version": "1.0.0"
+}

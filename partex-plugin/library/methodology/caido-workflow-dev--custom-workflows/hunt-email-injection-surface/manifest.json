@@ -1,0 +1,10 @@
+{
+  "author": {
+    "name": "OpenHunt"
+  },
+  "url": "https://github.com/larsencyber/openhunt",
+  "description": "Detects email injection surface including SMTP header injection indicators, email-triggering endpoints, HTML probes in email requests, leaked mail infrastructure references, and email-sending POST endpoints",
+  "id": "hunt-email-injection-surface",
+  "name": "Email Injection Surface",
+  "version": "1.0.0"
+}

@@ -1,0 +1,185 @@
+{
+  "description": "Detects HTTP verb tampering attack surfaces: method override headers, _method= spoofing, 405 responses on API paths, and Allow header method enumeration",
+  "edition": 2,
+  "graph": {
+    "edges": [
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 2
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 3
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "exec",
+          "node_id": 4
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 3
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 5
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "true",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 4
+        }
+      },
+      {
+        "source": {
+          "exec_alias": "false",
+          "node_id": 5
+        },
+        "target": {
+          "exec_alias": "exec",
+          "node_id": 1
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "alias": "passive_end",
+        "definition_id": "caido/passive-end",
+        "display": {
+          "x": 0,
+          "y": 285
+        },
+        "id": 1,
+        "inputs": [],
+        "name": "Passive End",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "on_intercept_response",
+        "definition_id": "caido/on-intercept-response",
+        "display": {
+          "x": 0,
+          "y": 10
+        },
+        "id": 2,
+        "inputs": [],
+        "name": "On Intercept Response",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "in_scope",
+        "definition_id": "caido/in-scope",
+        "display": {
+          "x": 0,
+          "y": 85
+        },
+        "id": 3,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          }
+        ],
+        "name": "In Scope",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "javascript",
+        "definition_id": "caido/http-code-js",
+        "display": {
+          "x": 0,
+          "y": 205
+        },
+        "id": 4,
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "code",
+            "value": {
+              "data": "/**\n * OpenHunt Detection: Verb Tampering Surface\n * ID: hunt-verb-tampering-surface\n * Category: Request Manipulation (Derived)\n * Colour: #f59e0b\n * Dedup: per-host-path\n * Skill refs: ~/.claude/skills/hidden-parameters/\n * Community overlap: none\n */\n/**\n * Case-insensitive header lookup helper.\n * Caido SDK getHeaders() returns original-case keys (e.g. Content-Type, X-Powered-By).\n * This helper normalises them to lowercase for consistent access.\n */\nfunction lowerHeaders(hdrs) {\n  const out = {};\n  const keys = Object.keys(hdrs);\n  for (let i = 0; i < keys.length; i++) {\n    out[keys[i].toLowerCase()] = hdrs[keys[i]];\n  }\n  return out;\n}\n\nexport async function run({ request, response }, sdk) {\n  if (!response) return;\n\n  if ((response.getBody()?.length ?? 0) > 500000) return;\n\n  const host = request.getHost();\n  const path = request.getPath();\n  const method = request.getMethod();\n  const query = request.getQuery() ?? '';\n  const reqHeaders = lowerHeaders(request.getHeaders());\n  const reqBody = request.getBody()?.toText() ?? '';\n  const code = response.getCode();\n  const respHeaders = lowerHeaders(response.getHeaders());\n\n  const findings = [];\n\n  // --- Detection A: HTTP method override headers in request ---\n  const methodOverrideHeaders = [\n    { header: 'x-http-method-override', name: 'X-HTTP-Method-Override' },\n    { header: 'x-method-override', name: 'X-Method-Override' },\n    { header: 'x-http-method', name: 'X-HTTP-Method' },\n  ];\n\n  for (const { header, name } of methodOverrideHeaders) {\n    const overrideValue = reqHeaders[header]?.[0];\n    if (overrideValue) {\n      findings.push({\n        type: 'method-override',\n        title: 'DETECT: HTTP Method Override Header (' + name + ')',\n        detail: 'Request contains method override header: ' + name + ': ' + overrideValue + '\\nOriginal method: ' + method + '\\nMethod override headers allow bypassing WAF rules and server-side ACLs that validate the HTTP method\\nTest: send DELETE/PUT/PATCH via POST with override header to bypass method-level access controls',\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection A2: _method= parameter (Rails/Laravel method spoofing) ---\n  const methodParamInQuery = /[?&]_method=([A-Z]+)/i.exec('?' + query);\n  const methodParamInBody = /(?:^|&)_method=([A-Z]+)/i.exec(reqBody);\n  const methodParam = methodParamInQuery || methodParamInBody;\n\n  if (methodParam) {\n    const spoofedMethod = methodParam[1].toUpperCase();\n    findings.push({\n      type: 'method-override',\n      title: 'DETECT: _method= Parameter (Rails/Laravel Method Spoofing)',\n      detail: '_method= parameter present: spoofed method is ' + spoofedMethod + '\\nOriginal HTTP method: ' + method + '\\nRails and Laravel honor _method= in form bodies and query strings\\nTest: POST with _method=DELETE or _method=PATCH to access method-restricted endpoints',\n      confidence: 'High',\n    });\n  }\n\n  // --- Detection B: URL override headers in request ---\n  const urlOverrideHeaders = [\n    { header: 'x-original-url', name: 'X-Original-URL' },\n    { header: 'x-rewrite-url', name: 'X-Rewrite-URL' },\n    { header: 'x-override-url', name: 'X-Override-URL' },\n  ];\n\n  for (const { header, name } of urlOverrideHeaders) {\n    const overrideValue = reqHeaders[header]?.[0];\n    if (overrideValue) {\n      findings.push({\n        type: 'url-override',\n        title: 'DETECT: URL Override Header (' + name + ')',\n        detail: 'Request contains URL override header: ' + name + ': ' + overrideValue + '\\nIIS and Symfony/Django routing may honor this header to rewrite the request path\\nAllows access to path-ACL-restricted endpoints by specifying /admin while the path is /' + '\\nTest: combine with method override for full verb + path bypass',\n        confidence: 'High',\n      });\n      break;\n    }\n  }\n\n  // --- Detection C: 405 Method Not Allowed on API paths ---\n  if (code === 405) {\n    const apiPathPattern = /\\/(api|v[1-9]\\d*|rest|graphql|rpc|service|endpoint)\\//i;\n    if (apiPathPattern.test(path)) {\n      const allowHeader = respHeaders['allow']?.[0] ?? respHeaders['Allow']?.[0] ?? '';\n      const allowedMethods = allowHeader ? allowHeader : '(Allow header not present)';\n\n      findings.push({\n        type: '405-mapping',\n        title: 'DETECT: 405 Method Not Allowed on API Path',\n        detail: '405 response on API path: ' + path + '\\nAllowed methods: ' + allowedMethods + '\\nA 405 confirms the endpoint exists and accepts other HTTP methods\\nTest all methods in the Allow header — especially PUT, DELETE, PATCH — for unprotected functionality',\n        confidence: 'High',\n      });\n    }\n  }\n\n  // --- Detection D: Allow header listing multiple methods ---\n  const rawAllow = respHeaders['allow']?.[0] ?? respHeaders['Allow']?.[0] ?? '';\n  if (rawAllow) {\n    const methods = rawAllow.split(',').map(m => m.trim().toUpperCase()).filter(Boolean);\n    const dangerousMethods = methods.filter(m => ['PUT', 'DELETE', 'PATCH', 'TRACE', 'CONNECT'].includes(m));\n\n    if (dangerousMethods.length > 0 && code !== 405) {\n      // 405 is already covered above — only flag on non-405 responses (e.g., OPTIONS 200)\n      findings.push({\n        type: 'method-listing',\n        title: 'DETECT: Allow Header Lists Dangerous Methods',\n        detail: 'Response Allow header lists methods including: ' + dangerousMethods.join(', ') + '\\nFull Allow: ' + rawAllow + '\\nTest each listed method for unprotected endpoints — PUT/DELETE/PATCH may bypass authorization\\nCheck for TRACE method enabling XST (Cross-Site Tracing) attacks',\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Detection D2: Access-Control-Allow-Methods listing unexpected methods ---\n  const corsAllowMethods = respHeaders['access-control-allow-methods']?.[0] ?? '';\n  if (corsAllowMethods) {\n    const corsMethods = corsAllowMethods.split(',').map(m => m.trim().toUpperCase()).filter(Boolean);\n    const unexpectedCorsMethods = corsMethods.filter(m => ['PUT', 'DELETE', 'PATCH'].includes(m));\n\n    // Flag when path looks like a read-only resource but CORS exposes write methods\n    const isLikelyReadPath = /\\/(articles|posts|products|users|items|docs|pages|reports)\\b/i.test(path) && method === 'GET';\n\n    if (unexpectedCorsMethods.length > 0 && isLikelyReadPath) {\n      findings.push({\n        type: 'method-listing',\n        title: 'DETECT: CORS Exposes Write Methods on Read Endpoint',\n        detail: 'Access-Control-Allow-Methods: ' + corsAllowMethods + '\\nPath ' + path + ' appears read-only (GET) but CORS exposes: ' + unexpectedCorsMethods.join(', ') + '\\nThe CORS policy advertises write access that may not be protected by server-side authorization\\nTest PUT/PATCH/DELETE directly and from cross-origin — the same CORS policy applies',\n        confidence: 'Medium',\n      });\n    }\n  }\n\n  // --- Create findings ---\n  for (const f of findings) {\n    const slug = f.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 40);\n    const dedupeKey = 'detect:hunt-verb-tampering-surface:' + host + ':' + path + ':' + slug;\n\n    await sdk.findings.create({\n      title: f.title,\n      description: 'Host: ' + host + '\\nPath: ' + path + '\\nMethod: ' + method + '\\nConfidence: ' + f.confidence + '\\n' + f.detail + '\\nSkill: ~/.claude/skills/hidden-parameters/',\n      reporter: 'openhunt-detect',\n      request,\n      dedupeKey: dedupeKey,\n    });\n  }\n}\n",
+              "kind": "string"
+            }
+          }
+        ],
+        "name": "Verb Tampering Surface",
+        "version": "0.1.0"
+      },
+      {
+        "alias": "matches_httpql",
+        "definition_id": "caido/httpql-matches",
+        "version": "0.2.0",
+        "name": "Matches HTTPQL",
+        "id": 5,
+        "display": {
+          "x": 0,
+          "y": 125
+        },
+        "inputs": [
+          {
+            "alias": "request",
+            "value": {
+              "data": "$on_intercept_response.request",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "response",
+            "value": {
+              "data": "$on_intercept_response.response",
+              "kind": "ref"
+            }
+          },
+          {
+            "alias": "query",
+            "value": {
+              "data": "req.raw.regex:\"(?i)(x-http-method-override|x-method-override|x-http-method):\" OR resp.raw.cont:\"Allow:\" OR req.raw.regex:\"(?i)_method=\"",
+              "kind": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "id": "135b9b69-237c-4be0-aae4-067b233e0a84",
+  "kind": "passive",
+  "name": "Verb Tampering Surface"
+}
