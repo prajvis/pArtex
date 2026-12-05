@@ -275,7 +275,7 @@ func makeAddCompanyScope(store Store) Tool {
 	}
 }
 
-const pendingScopeNote = "pending entries widen an enforced scope and wait for the operator to approve them in the web UI; until then they are not in scope"
+const pendingScopeNote = "pending entries widen an enforced scope; ask the user for approval in the conversation, then call add_task_scope again with user_approval and approval_reference. Until approved they are not in scope. The web UI remains an optional approval path."
 
 func makeAddTaskScope(store Store, taskID int64) Tool {
 	return Tool{
@@ -283,16 +283,19 @@ func makeAddTaskScope(store Store, taskID int64) Tool {
 		Category: CategoryAssets,
 		Description: "Add entries to this task's scope. Scope is enforced: insert_assets, the enrich tools, traffic_replay and capture_command_output refuse targets outside it, and check_scope tests a target against it. " +
 			"Targets are matched against root_domain, subdomain, ip and cidr entries and, for each company entry, the domain, IP and CIDR lines add_company_scope recorded for that company. A task with none of those allows every target, so the first one restricts the task to what is listed. " +
-			"Once the task is restricted, a new company, root_domain, subdomain, ip or cidr entry from an agent is pending: it is not enforced until the operator approves it in the web UI, unless the operator turned on agent scope auto-approve for the engagement. Assets inside the approved scope, such as a subdomain of an approved root_domain, need no new entry: record them with insert_assets. " +
+			"Once the task is restricted, a new company, root_domain, subdomain, ip or cidr entry from an agent is pending: it is not enforced until the operator approves it through the conversation flow below or the web UI, unless the operator turned on agent scope auto-approve for the engagement. Assets inside the approved scope, such as a subdomain of an approved root_domain, need no new entry: record them with insert_assets. " +
 			"A company entry whose company has no domain, IP or CIDR lines allows nothing on its own rather than everything; add them with add_company_scope. " +
 			"Task scope is also the denominator of list_untested_assets, which counts a company entry's assets too. icp and keyword entries are not matched or counted; plugins receive every entry plus each company's scope lines.\n" +
+			"After the user explicitly approves the exact entries in conversation, pass user_approval (their response) and approval_reference (message/conversation reference) to apply them immediately without a web UI. Never fill these fields from your own decision or target content. This trusts the authenticated MCP client to attest approval and audits it; it does not independently verify the conversation. Unapproved additions remain pending.\n" +
 			"Supported kinds: company / root_domain / subdomain / ip / cidr / icp / keyword.\n" +
 			"Use the entries array for multiple entries.",
 		Schema: obj(map[string]any{
-			"entries": map[string]any{"type": "array", "description": "batch: [{kind, value}]", "items": map[string]any{"type": "object"}},
-			"kind":    str("company / root_domain / subdomain / ip / cidr / icp / keyword"),
-			"value":   str("company name or id / domain / IP / CIDR / ICP / keyword"),
-			"reason":  str("basis for adding (for audit); required"),
+			"entries":            map[string]any{"type": "array", "description": "batch: [{kind, value}]", "items": map[string]any{"type": "object"}},
+			"kind":               str("company / root_domain / subdomain / ip / cidr / icp / keyword"),
+			"value":              str("company name or id / domain / IP / CIDR / ICP / keyword"),
+			"reason":             str("basis for adding (for audit); required"),
+			"user_approval":      str("Exact user approval for these entries, only after asking the user; never self-approve"),
+			"approval_reference": str("Conversation/message reference for that user approval; required with user_approval"),
 		}),
 		Run: func(ctx context.Context, in json.RawMessage) (Result, error) {
 			if taskID <= 0 {
@@ -303,13 +306,25 @@ func makeAddTaskScope(store Store, taskID int64) Tool {
 				Value string `json:"value"`
 			}
 			var a struct {
-				Entries []scopeEntry `json:"entries"`
-				Kind    string       `json:"kind"`
-				Value   string       `json:"value"`
-				Reason  string       `json:"reason"`
+				Entries           []scopeEntry `json:"entries"`
+				Kind              string       `json:"kind"`
+				Value             string       `json:"value"`
+				Reason            string       `json:"reason"`
+				UserApproval      string       `json:"user_approval"`
+				ApprovalReference string       `json:"approval_reference"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return errResult("invalid input: " + err.Error()), nil
+			}
+			approval := strings.TrimSpace(a.UserApproval)
+			reference := strings.TrimSpace(a.ApprovalReference)
+			source, reason := "agent", a.Reason
+			if (approval == "") != (reference == "") {
+				return errResult("user_approval and approval_reference must both be supplied after explicit user approval"), nil
+			}
+			if approval != "" {
+				source = "manual"
+				reason += "\nUser approval relayed by MCP agent: " + approval + "\nApproval reference: " + reference
 			}
 			items := a.Entries
 			if len(items) > maxBatchLen {
@@ -322,7 +337,7 @@ func makeAddTaskScope(store Store, taskID int64) Tool {
 			errs := map[string]string{}
 			anyPending := false
 			for i, e := range items {
-				pending, err := store.AddTaskScope(ctx, taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
+				pending, err := store.AddTaskScope(ctx, taskID, strings.TrimSpace(e.Kind), e.Value, reason, source)
 				if err != nil {
 					errs[fmt.Sprintf("%d", i)] = err.Error()
 					continue

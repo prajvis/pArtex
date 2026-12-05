@@ -243,6 +243,8 @@ func (s *Store) AddTaskScope(ctx context.Context, taskID int64, kind, value, rea
 		VALUES ($1, $2, $3, $4, $5::cidr, $6, $7, NULLIF($8, ''), $9, $10)
 		ON CONFLICT (task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''))
 		DO UPDATE SET pending = task_scope.pending AND EXCLUDED.pending,
+            source = CASE WHEN task_scope.pending AND NOT EXCLUDED.pending THEN EXCLUDED.source ELSE task_scope.source END,
+            reason = CASE WHEN task_scope.pending AND NOT EXCLUDED.pending THEN EXCLUDED.reason ELSE task_scope.reason END,
 			auto_approved = EXCLUDED.source = 'agent'
 				AND (task_scope.auto_approved OR (task_scope.pending AND EXCLUDED.auto_approved)),
 			updated_at = CASE WHEN task_scope.pending AND NOT EXCLUDED.pending THEN now() ELSE task_scope.updated_at END

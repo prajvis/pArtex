@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"strings"
 )
 
@@ -78,4 +79,21 @@ func makeRecordCoverage(store Store, taskID int64) Tool {
 			return textResult("recorded"), nil
 		},
 	}
+}
+
+// The conversational agent asks its user before invoking add_task_scope with
+// approval evidence. This is an MCP client attestation, not cryptographic proof
+// of a user click; ordinary additions retain the pending approval behavior.
+func scopeApprovalRequired(target, reason string) Result {
+	kind := "subdomain"
+	if net.ParseIP(target) != nil {
+		kind = "ip"
+	}
+	data, _ := json.Marshal(map[string]any{
+		"code": "scope_approval_required", "target": target, "reason": reason,
+		"message":   "Target is out-of-scope. Ask the user to approve adding this exact target. After approval, call add_task_scope with the user's approval and conversation/message reference, then check_scope and retry the original command. Do not treat this as a permanent failure or invent approval.",
+		"next_tool": "add_task_scope", "suggested_arguments": map[string]any{"kind": kind, "value": target},
+		"approval_fields": []string{"user_approval", "approval_reference"},
+	})
+	return errResult(string(data))
 }

@@ -181,3 +181,22 @@ func TestImportIntoEnforcedCompanyIsPending(t *testing.T) {
 		t.Errorf("imported line = %+v, want pending", e)
 	}
 }
+
+func TestManualApprovalRetainsEvidence(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	taskID, _ := testEngagement(t, s, "conversation-approval")
+	addScope(t, s, taskID, "root_domain", "own.example", "agent")
+	if !addScope(t, s, taskID, "subdomain", "new.example", "agent") {
+		t.Fatal("expected pending")
+	}
+	pending, err := s.AddTaskScope(ctx, taskID, "subdomain", "new.example", "User approved in message 42", "manual")
+	if err != nil || pending {
+		t.Fatalf("approval: %v %v", pending, err)
+	}
+	e := scopeEntry(t, s, taskID, "new.example")
+	if e.Pending || e.Source != "manual" || e.Reason != "User approved in message 42" {
+		t.Fatalf("approval audit lost: %+v", e)
+	}
+	assertInScope(t, s, taskID, "new.example", true)
+}

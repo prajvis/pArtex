@@ -46,8 +46,10 @@ severity because no skill covers it.
    `engine/techniques/methodology.md` here. Never force-fit.
 
 2. **Scope.** Set engagement scope with `add_task_scope`. If a target or a web lookup
-   (CVE/NVD, writeups, PoC) is out of scope, call `request_scope` and continue once
-   approved - never silently stop.
+   (CVE/NVD, writeups, PoC) is out of scope, ask the user in this conversation. After they approve, call `add_task_scope`
+   with the exact target, `reason`, their `user_approval`, and `approval_reference`
+   pointing to their message. Use `check_scope` to confirm, then retry the original
+   command. Do not send the user to a web UI, invent approval, or silently stop.
 
 3. **Open the case.** Keep it on the tenant persistent volume:
    `run_command: mkdir -p /app/data/redcat/<engagement>/case`, write `case/scope.md`

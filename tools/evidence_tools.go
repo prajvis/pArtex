@@ -6,8 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
-	"regexp"
 	"strings"
 	"time"
 
@@ -243,7 +241,7 @@ func makeCaptureCommandOutput(es *evidence.Store, store Store, taskID int64, tr 
 					return errResult(fmt.Sprintf("scope check for %q: %s", target, err.Error())), nil
 				}
 				if !inScope {
-					return errResult(fmt.Sprintf("command targets out-of-scope host %q: %s", target, reason)), nil
+					return scopeApprovalRequired(target, reason), nil
 				}
 			}
 
@@ -281,50 +279,6 @@ func makeCaptureCommandOutput(es *evidence.Store, store Store, taskID int64, tr 
 			})
 		},
 	}
-}
-
-var (
-	ipv4Re   = regexp.MustCompile(`\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b`)
-	domainRe = regexp.MustCompile(`\b([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z]{2,})+)\b`)
-)
-
-func extractTargets(command string) []string {
-	seen := map[string]bool{}
-	var targets []string
-
-	for _, m := range ipv4Re.FindAllString(command, -1) {
-		ip := net.ParseIP(m)
-		if ip == nil {
-			continue
-		}
-		if ip.IsLoopback() || ip.IsUnspecified() {
-			continue
-		}
-		if !seen[m] {
-			seen[m] = true
-			targets = append(targets, m)
-		}
-	}
-
-	for _, loc := range domainRe.FindAllStringIndex(command, -1) {
-		start := loc[0]
-		m := strings.ToLower(command[loc[0]:loc[1]])
-		if m == "github.com" || m == "golang.org" {
-			continue
-		}
-		// Skip file-path components (e.g. runtime_harvest.js, cfg.json). A path
-		// segment is preceded by a single /; a URL host by // (scheme) and a
-		// bare host by a non-slash. Keeps real hosts like args.sh, drops filenames.
-		if start > 0 && command[start-1] == 0x2f && (start < 2 || command[start-2] != 0x2f) {
-			continue
-		}
-		if !seen[m] {
-			seen[m] = true
-			targets = append(targets, m)
-		}
-	}
-
-	return targets
 }
 
 func sanitizeForFilename(s string) string {
@@ -374,7 +328,7 @@ func makeRunCommand(store Store, taskID int64, tr *traffic.Traffic) Tool {
 						return errResult(fmt.Sprintf("scope check for %q: %s", target, err.Error())), nil
 					}
 					if !inScope {
-						return errResult(fmt.Sprintf("command targets out-of-scope host %q: %s", target, reason)), nil
+						return scopeApprovalRequired(target, reason), nil
 					}
 				}
 			}

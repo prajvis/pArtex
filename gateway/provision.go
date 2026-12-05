@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 )
 
 // selector is a namespace+pod label pair used for NetworkPolicy peers so that
@@ -212,28 +215,45 @@ func (p *Provisioner) networkPolicy(name, ns string, labels map[string]string) *
 func (p *Provisioner) Wake(ctx context.Context, t *Tenant) error {
 	name := backendName(t.Name)
 	ns := p.cfg.Namespace
-	d, err := p.cs.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
+	if _, err := p.reconcilePolicy(ctx, t.Name); err != nil {
 		return err
 	}
-	if d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
-		d.Spec.Replicas = int32p(1)
-		if _, err := p.cs.AppsV1().Deployments(ns).Update(ctx, d, metav1.UpdateOptions{}); err != nil {
+	// Concurrent first requests can both wake the same deployment.
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		d, err := p.cs.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
 			return err
 		}
+		if d.Spec.Replicas != nil && *d.Spec.Replicas > 0 {
+			return nil
+		}
+		d.Spec.Replicas = int32p(1)
+		_, err = p.cs.AppsV1().Deployments(ns).Update(ctx, d, metav1.UpdateOptions{})
+		return err
+	}); err != nil {
+		return err
 	}
+	address := net.JoinHostPort(t.ServiceHost, strconv.Itoa(t.ServicePort))
+	dialer := net.Dialer{Timeout: time.Second}
 	for {
 		cur, err := p.cs.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
-		if cur.Status.ReadyReplicas >= 1 {
-			return nil
+		// ReadyReplicas alone may still describe the pre-scale-down/old generation.
+		if cur.Status.ObservedGeneration >= cur.Generation && cur.Status.UpdatedReplicas >= 1 && cur.Status.ReadyReplicas >= 1 && cur.Status.AvailableReplicas >= 1 {
+			// A ready pod does not imply that service endpoints/kube-proxy have caught
+			// up. Probe TCP only, before forwarding the request; never replay MCP POSTs.
+			conn, err := dialer.DialContext(ctx, "tcp", address)
+			if err == nil {
+				conn.Close()
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }

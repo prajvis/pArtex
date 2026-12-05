@@ -87,6 +87,11 @@ func main() {
 		} else {
 			slog.Info("tenant backends already on current image", "image", provCfg.Image)
 		}
+		if updated, err := prov.ReconcilePolicies(rctx); err != nil {
+			slog.Error("tenant policy reconcile failed", "err", err)
+		} else {
+			slog.Info("tenant policies reconciled", "updated", updated)
+		}
 		cancel()
 	}
 

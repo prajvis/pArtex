@@ -15,6 +15,8 @@ require (
 
 require github.com/DATA-DOG/go-sqlmock v1.5.2
 
+require mvdan.cc/sh/v3 v3.12.0
+
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/dustin/go-humanize v1.1.0 // indirect
