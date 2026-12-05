@@ -75,9 +75,9 @@ func backendName(tenant string) string { return "artex-" + tenant }
 
 // CreateBackend provisions Secret + PVC + Deployment + Service + NetworkPolicy
 // for a tenant. backendToken is the internal MCP token (ARTEX_MCP_TOKEN) the
-// gateway rewrites to. targetCIDRs are the in-scope external egress destinations;
-// all other egress is denied. Idempotent on already-exists.
-func (p *Provisioner) CreateBackend(ctx context.Context, tenant, backendToken, tenantDSN, goal string, targetCIDRs []string) error {
+// gateway rewrites to. The tenant gets full outbound egress minus Prajvis's
+// internal network. Idempotent on already-exists.
+func (p *Provisioner) CreateBackend(ctx context.Context, tenant, backendToken, tenantDSN, goal string) error {
 	name := backendName(tenant)
 	ns := p.cfg.Namespace
 	labels := map[string]string{"app": "partex-tenant", "tenant": tenant}
@@ -119,7 +119,7 @@ func (p *Provisioner) CreateBackend(ctx context.Context, tenant, backendToken, t
 		return fmt.Errorf("service: %w", err)
 	}
 	if err := apply(ctx, func() error {
-		_, e := p.cs.NetworkingV1().NetworkPolicies(ns).Create(ctx, p.networkPolicy(name, ns, labels, targetCIDRs), metav1.CreateOptions{})
+		_, e := p.cs.NetworkingV1().NetworkPolicies(ns).Create(ctx, p.networkPolicy(name, ns, labels), metav1.CreateOptions{})
 		return e
 	}); err != nil {
 		return fmt.Errorf("networkpolicy: %w", err)
@@ -166,7 +166,7 @@ func (p *Provisioner) deployment(name, ns string, labels map[string]string) *app
 	}
 }
 
-func (p *Provisioner) networkPolicy(name, ns string, labels map[string]string, targetCIDRs []string) *netv1.NetworkPolicy {
+func (p *Provisioner) networkPolicy(name, ns string, labels map[string]string) *netv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
 	udp := corev1.ProtocolUDP
 	port := func(n int) *intstr.IntOrString { v := intstr.FromInt(n); return &v }
@@ -176,27 +176,24 @@ func (p *Provisioner) networkPolicy(name, ns string, labels map[string]string, t
 			PodSelector:       &metav1.LabelSelector{MatchLabels: s.Labels},
 		}
 	}
-	// Egress: DNS, the one shared Postgres pod, and in-scope external targets. All else denied.
+	// Egress: DNS, the shared Postgres pod, and the public internet (minus Prajvis-internal).
 	egress := []netv1.NetworkPolicyEgressRule{
 		{To: []netv1.NetworkPolicyPeer{nsPodPeer(p.cfg.DNS)}, Ports: []netv1.NetworkPolicyPort{{Protocol: &udp, Port: port(53)}, {Protocol: &tcp, Port: port(53)}}},
 		{To: []netv1.NetworkPolicyPeer{nsPodPeer(p.cfg.PG)}, Ports: []netv1.NetworkPolicyPort{{Protocol: &tcp, Port: port(p.cfg.PGPort)}}},
 	}
-	for _, cidr := range targetCIDRs {
-		// A target is reachable only for its public portion. Private/internal
-		// space (RFC1918, link-local + cloud metadata, CGNAT, and the k3s pod and
-		// service networks) is carved out, and a target that is itself wholly
-		// internal is dropped entirely, so no target can open a path to the node,
-		// cluster services, or metadata. DNS and Postgres stay reachable through
-		// their own pod-selector egress rules above, not these IPBlocks.
-		except, ok := publicExcepts(cidr)
-		if !ok {
-			continue
-		}
-		egress = append(egress, netv1.NetworkPolicyEgressRule{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{
-			CIDR:   cidr,
-			Except: except,
-		}}}})
-	}
+	// Full outbound egress by default: the tenant reaches any public host so it
+	// can run recon against authorized targets, pull CVE/advisory/PoC pages and
+	// install tooling (apk/pip/go/npm). Prajvis own internal network is the one
+	// hard boundary: RFC1918, link-local + cloud metadata, CGNAT and the k3s pod
+	// and service networks are carved out of 0.0.0.0/0 so a tenant can never
+	// pivot inward. DNS and Postgres stay reachable through their pod-selector
+	// rules above, and all tenant HTTP(S) is still routed through the recording
+	// proxy for audit.
+	except, _ := publicExcepts("0.0.0.0/0")
+	egress = append(egress, netv1.NetworkPolicyEgressRule{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{
+		CIDR:   "0.0.0.0/0",
+		Except: except,
+	}}}})
 	ingress := []netv1.NetworkPolicyIngressRule{{
 		From:  []netv1.NetworkPolicyPeer{nsPodPeer(p.cfg.Gateway)},
 		Ports: []netv1.NetworkPolicyPort{{Protocol: &tcp, Port: port(p.cfg.ListenPort)}},

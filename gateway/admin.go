@@ -51,8 +51,8 @@ func genBearer() string {
 func (a *AdminServer) MCPServer() *server.MCPServer {
 	s := server.NewMCPServer("partex-admin", "0.1.0")
 	s.AddTool(mcp.NewToolWithRawSchema("create_tenant",
-		"Create an isolated ARTEX tenant: its own database + its own hardened backend container, and return its bearer token and User MCP URL. targets are the in-scope egress CIDRs; all other egress is denied.",
-		json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"tenant name, [a-z][a-z0-9-]{1,30}"},"goal":{"type":"string","description":"engagement goal"},"targets":{"type":"array","items":{"type":"string"},"description":"in-scope egress CIDRs, e.g. 10.0.0.5/32"}},"required":["name"]}`)),
+		"Create an isolated ARTEX tenant: its own database + its own hardened backend container, and return its bearer token and User MCP URL. The tenant has full outbound egress for recon, web research and package installs; only Prajvis internal network is blocked.",
+		json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"tenant name, [a-z][a-z0-9-]{1,30}"},"goal":{"type":"string","description":"engagement goal"}},"required":["name"]}`)),
 		a.createTenant)
 	s.AddTool(mcp.NewToolWithRawSchema("delete_tenant",
 		"Delete a tenant: remove its backend workloads and (optionally) drop its database.",
@@ -92,14 +92,6 @@ func (a *AdminServer) createTenant(ctx context.Context, req mcp.CallToolRequest)
 	if goal == "" {
 		goal = "engagement for " + name
 	}
-	var targets []string
-	if raw, ok := req.GetArguments()["targets"].([]any); ok {
-		for _, t := range raw {
-			if s, ok := t.(string); ok && strings.TrimSpace(s) != "" {
-				targets = append(targets, strings.TrimSpace(s))
-			}
-		}
-	}
 	dbName := dbNameFor(name)
 	bearer := genBearer()
 	backendToken := genBearer()
@@ -108,7 +100,7 @@ func (a *AdminServer) createTenant(ctx context.Context, req mcp.CallToolRequest)
 	if err != nil {
 		return mcp.NewToolResultError("provision tenant db: " + err.Error()), nil
 	}
-	if err := a.prov.CreateBackend(ctx, name, backendToken, tenantDSN, goal, targets); err != nil {
+	if err := a.prov.CreateBackend(ctx, name, backendToken, tenantDSN, goal); err != nil {
 		return mcp.NewToolResultError("provision backend: " + err.Error()), nil
 	}
 	t := &Tenant{
