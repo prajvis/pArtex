@@ -108,6 +108,17 @@ RUN cd /opt/partex/skills/api-recon-scripts && npm install --omit=dev --no-audit
 ENV CHROMIUM=/usr/bin/chromium \
     PARTEX_SKILLS=/opt/partex/skills
 
+# ---- partex: red-team SCRIPTS (RedCat) baked for run_command ----
+# The skills themselves (SKILL.md methodology, references, engine techniques and
+# report templates) ship in the brain-side plugin and are read there. Only the
+# executable SCRIPTS the skills call need to live in the sandbox, so run_command
+# can run them. The repo already splits the tree so sandbox/redcat is scripts + data only (no
+# skill prose); this is a straight copy. Library scripts install whatever else they
+# need at runtime over the tenant egress.
+COPY sandbox/redcat /opt/partex/redcat
+ENV PARTEX_REDCAT=/opt/partex/redcat \
+    REDCAT_LIBRARY=/opt/partex/redcat/library
+
 ENV ARTEX_PUBLIC_URL=http://localhost:9400 \
     ARTEX_PUBLIC_PROXY=localhost:8788 \
     ARTEX_EXEC_ACCOUNTS=1 \

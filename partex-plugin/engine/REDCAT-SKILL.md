@@ -1,8 +1,12 @@
----
-name: redcat
-description: "Authorized red-team hypothesis-driven execution framework (Black-cat core + 15 technique routers + 1687-skill library). Explicit routing by signals; active routers: 1 by default, at most 2; the library is read only on demand. Launch flags: --default-act (act on scope ambiguity instead of asking)."
-allowed-tools: Read,Grep,Glob,Bash,WebFetch,WebSearch
----
+# RedCat engine - detailed methodology (reference, not an entry point)
+
+> This is the methodology behind the `partex-redteam` skill, not a separate skill
+> to load on its own. Follow `partex-redteam` for HOW to execute: every command
+> below runs through the partex `run_command` tool inside the tenant sandbox, from
+> the relevant directory under `/opt/partex/redcat`. Wherever this document says
+> Bash, a script path, or a local file, it means run_command in the sandbox - never
+> the brain host.
+
 
 # redcat
 

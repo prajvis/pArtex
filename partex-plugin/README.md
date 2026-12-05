@@ -21,6 +21,12 @@ User MCP on your platform.
 - `library/` — 1687 curated skills across the full kill chain, read one at a time when
   the router names them (`library/INDEX.tsv`).
 
+The methodology (SKILL.md, references, techniques, templates) loads here with the
+brain. The executable scripts - engine scripts and each library skill `scripts/`
+dir - are baked into the partex tenant sandbox at `/opt/partex/redcat` and run
+there through `run_command`; they do not run on the brain host. You read a skill
+here and run its scripts in the sandbox (see `skills/partex-redteam/SKILL.md`).
+
 ## Attribution / licensing
 
 The engine and library are vendored from **RedCat** (github.com/aels/redcat). RedCat's
